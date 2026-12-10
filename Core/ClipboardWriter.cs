@@ -24,8 +24,60 @@ internal static class ClipboardWriter
     /// 构造拖放用的数据对象，不写剪贴板。条目没有可用内容时返回 null。
     /// 拖到资源管理器就是复制文件，拖到聊天软件就是附件，和我们主动粘贴走的是同一套数据。
     /// </summary>
-    public static DataObject? CreateDragData(ClipboardEntry entry) =>
-        TryBuild(entry, false, out var data, out _) ? data : null;
+    public static DataObject? CreateDragData(ClipboardEntry entry)
+    {
+        if (entry.Kind == EntryKind.Image)
+        {
+            return CreateImageDragData(entry);
+        }
+
+        return TryBuild(entry, false, out var data, out _) ? data : null;
+    }
+
+    /// <summary>
+    /// 剪贴板位图没有源文件，只给 Bitmap 格式大多数程序不接（所以有的图片能拖、有的不能）。
+    /// 导出成临时 PNG 再按文件拖，资源管理器、聊天软件都认。
+    /// </summary>
+    private static DataObject? CreateImageDragData(ClipboardEntry entry)
+    {
+        if (entry.BlobFullPath is not { } blob || !File.Exists(blob))
+        {
+            return null;
+        }
+
+        var data = new DataObject();
+
+        try
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "OatClipboard");
+            Directory.CreateDirectory(directory);
+            var target = Path.Combine(directory, entry.Id + ".png");
+            File.Copy(blob, target, true);
+
+            data.SetData(DataFormats.FileDrop, new[] { target });
+            data.SetData(PreferredDropEffectFormat, new MemoryStream(BitConverter.GetBytes(DropEffectCopy)));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"导出拖放图片失败：{ex.Message}");
+        }
+
+        // 同时带上位图，能直接接收图片的程序走这条路。
+        try
+        {
+            var bytes = File.ReadAllBytes(blob);
+            data.SetData(DataFormats.Bitmap, DecodePng(bytes));
+            data.SetData(PngFormat, new MemoryStream(bytes));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"读取拖放图片失败：{ex.Message}");
+        }
+
+        return data.GetDataPresent(DataFormats.FileDrop) || data.GetDataPresent(DataFormats.Bitmap)
+            ? data
+            : null;
+    }
 
     /// <summary>按路径构造拖放数据，自动滤掉已经不存在或已移动的项。</summary>
     public static DataObject? CreateDragData(IEnumerable<string> paths)

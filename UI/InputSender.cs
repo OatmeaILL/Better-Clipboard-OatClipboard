@@ -58,7 +58,11 @@ internal static class InputSender
             "WorkerW";
     }
 
-    /// <summary>把目标窗口激活到前台，必要时从最小化恢复。</summary>
+    /// <summary>
+    /// 把目标窗口激活到前台，必要时从最小化恢复。
+    /// Windows 有前台锁定：后台线程直接 SetForegroundWindow 经常被拒，
+    /// 所以先把输入队列挂到当前前台线程上，成功后再摘掉。
+    /// </summary>
     public static bool Activate(IntPtr hwnd)
     {
         if (!IsUsableTarget(hwnd))
@@ -71,7 +75,45 @@ internal static class InputSender
             ShowWindow(hwnd, SwRestore);
         }
 
-        return GetForegroundWindow() == hwnd || SetForegroundWindow(hwnd);
+        if (GetForegroundWindow() == hwnd)
+        {
+            return true;
+        }
+
+        var currentThread = GetCurrentThreadId();
+        var foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
+        var targetThread = GetWindowThreadProcessId(hwnd, out _);
+
+        var attachedForeground = false;
+        var attachedTarget = false;
+
+        try
+        {
+            if (foregroundThread != 0 && foregroundThread != currentThread)
+            {
+                attachedForeground = AttachThreadInput(currentThread, foregroundThread, true);
+            }
+
+            if (targetThread != 0 && targetThread != currentThread)
+            {
+                attachedTarget = AttachThreadInput(currentThread, targetThread, true);
+            }
+
+            SetForegroundWindow(hwnd);
+            return GetForegroundWindow() == hwnd;
+        }
+        finally
+        {
+            if (attachedTarget)
+            {
+                AttachThreadInput(currentThread, targetThread, false);
+            }
+
+            if (attachedForeground)
+            {
+                AttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
     }
 
     public static bool IsForeground(IntPtr hwnd) =>
@@ -212,6 +254,12 @@ internal static class InputSender
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int maxCount);

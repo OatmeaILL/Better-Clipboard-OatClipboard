@@ -208,6 +208,9 @@ public partial class MainWindow : Window
     /// <summary>DWMWA_WINDOW_CORNER_PREFERENCE，Win11 起支持。</summary>
     private const int WindowCornerPreference = 33;
 
+    /// <summary>DWMWA_TRANSITIONS_FORCEDISABLED：关掉 DWM 自带的窗口打开/关闭过渡。</summary>
+    private const int TransitionsForceDisabled = 3;
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -221,6 +224,10 @@ public partial class MainWindow : Window
             var handle = new WindowInteropHelper(this).Handle;
             var round = 2; // DWMWCP_ROUND
             DwmSetWindowAttribute(handle, WindowCornerPreference, ref round, sizeof(int));
+
+            // DWM 自己会给窗口做一段放大/淡入过渡，和面板动画叠加就是"抖一下"。
+            var disable = 1;
+            DwmSetWindowAttribute(handle, TransitionsForceDisabled, ref disable, sizeof(int));
         }
         catch
         {
@@ -245,8 +252,8 @@ public partial class MainWindow : Window
             _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
             _panelShift.X = 0;
             _panelShift.Y = 0;
-            BeginAnimation(OpacityProperty, null);
-            Opacity = 1;
+            Panel.BeginAnimation(OpacityProperty, null);
+            Panel.Opacity = 1;
             Panel.CacheMode = null;
             _isHiding = false;
             Activate();
@@ -264,16 +271,22 @@ public partial class MainWindow : Window
         AdjustHeight();
         ResetSearch();
 
-        // 关键：位移和透明度要在 Show 之前就绪。
-        // 否则窗口先以原位显示一帧，再被下移 10px 开始动画，看起来就是"上下抖一下"。
+        // 先拿到句柄、摆好位置，再显示。窗口一旦可见就藏不住，
+        // 先显示再挪动会看到它从默认位置跳到鼠标处——第一次唤出时的抖动就是这么来的。
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        ScreenPlacement.PlaceAtCursor(handle, ScreenMargin);
+
+        // 关键：位移要在 Show 之前就绪，否则会先以原位显示一帧再移，看起来上下抖。
         Panel.RenderTransform = _panelShift;
         _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
         _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
         _panelShift.X = 0;
         _panelShift.Y = EnterOffset;
 
-        BeginAnimation(OpacityProperty, null);
-        Opacity = 0;
+        // 窗口本身始终不透明，只让内容淡入。窗口级 Opacity 动画会把窗口切成分层窗口，
+        // 隐藏后 DWM 残留一帧窗口表面，就是那个黑框。
+        Panel.BeginAnimation(OpacityProperty, null);
+        Panel.Opacity = 0;
 
         // 子窗口还开着就继续保持抑制，否则点一下就收起、把子窗口晾在外面。
         _suppressAutoHide = _openChildCount > 0;
@@ -281,8 +294,6 @@ public partial class MainWindow : Window
         RefreshEntries();
         PrewarmThumbnails();
 
-        // 窗口此刻还是透明的，挪动不会闪烁；必须在 Show 之后才能拿到窗口句柄。
-        ScreenPlacement.PlaceAtCursor(new WindowInteropHelper(this).Handle, ScreenMargin);
         StartEnterAnimation();
         UpdateTabIndicator(false);
         Activate();
@@ -341,7 +352,7 @@ public partial class MainWindow : Window
             fade.Completed += (_, _) => OnDone();
 
             _panelShift.BeginAnimation(TranslateTransform.YProperty, sink);
-            BeginAnimation(OpacityProperty, fade);
+            Panel.BeginAnimation(OpacityProperty, fade);
             return;
         }
 
@@ -380,7 +391,7 @@ public partial class MainWindow : Window
         edgeFade.Completed += (_, _) => OnEdgeDone();
 
         _panelShift.BeginAnimation(property, slide);
-        BeginAnimation(OpacityProperty, edgeFade);
+        Panel.BeginAnimation(OpacityProperty, edgeFade);
     }
 
     private void FinishHide()
@@ -395,10 +406,9 @@ public partial class MainWindow : Window
         _panelShift.X = 0;
         _panelShift.Y = 0;
 
-        // 保持透明，不要复位成 1：隐藏后立刻变成不透明，分层窗口会把上一帧的深色表面
-        // 画回来，就是那个"黑框残留"。下次 ShowAnimated 会先设 0 再淡入。
-        BeginAnimation(OpacityProperty, null);
-        Opacity = 0;
+        // 窗口本身从来不改透明度，这里只把内容层复位，供下次显示使用。
+        Panel.BeginAnimation(OpacityProperty, null);
+        Panel.Opacity = 1;
 
         Panel.CacheMode = null;
         _isHiding = false;
@@ -424,15 +434,13 @@ public partial class MainWindow : Window
 
     private void StartEnterAnimation()
     {
-        // 这里不要用 BitmapCache：窗口此时还是 Opacity=0，WPF 可能跳过绘制，
-        // 缓存里就是一张空/全黑位图，淡入时表现为"黑一下"。退场时窗口已绘制完成，才适合缓存。
-
+        // 只让内容淡入，窗口本身保持不透明，不进入分层窗口模式。
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
         fade.Smooth();
         fade.Completed += (_, _) =>
         {
-            BeginAnimation(OpacityProperty, null);
-            Opacity = 1;
+            Panel.BeginAnimation(OpacityProperty, null);
+            Panel.Opacity = 1;
         };
 
         var rise = new DoubleAnimation(EnterOffset, 0, TimeSpan.FromMilliseconds(240))
@@ -446,7 +454,7 @@ public partial class MainWindow : Window
             _panelShift.Y = 0;
         };
 
-        BeginAnimation(OpacityProperty, fade);
+        Panel.BeginAnimation(OpacityProperty, fade);
         _panelShift.BeginAnimation(TranslateTransform.YProperty, rise);
     }
 
@@ -775,7 +783,8 @@ public partial class MainWindow : Window
         StopScrollAnimation();
         _isHiding = false;
         BeginAnimation(LeftProperty, null);
-        BeginAnimation(OpacityProperty, null);
+        Panel.BeginAnimation(OpacityProperty, null);
+        Panel.Opacity = 1;
         Hide();
     }
 
@@ -1527,14 +1536,10 @@ public partial class MainWindow : Window
         finally
         {
             _suppressClickUntil = DateTime.UtcNow.AddMilliseconds(300);
-
-            // 子窗口开着时不能把面板抢回置顶层。
-            if (_openChildCount == 0)
-            {
-                ScreenPlacement.MakeTopmost(handle);
-            }
-
             _suppressAutoHide = _openChildCount > 0;
+
+            // 不抢回置顶：目标程序刚接收了内容，把面板跳到它前面会显得突兀，
+            // 也容易出现"面板消失一下又冒出来"。下次唤出时 ShowAnimated 会恢复置顶。
         }
     }
 
