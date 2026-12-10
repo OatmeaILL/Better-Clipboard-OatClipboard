@@ -199,6 +199,78 @@ public sealed class FileIconConverter : IValueConverter
         return icon;
     }
 
+    /// <summary>
+    /// 取文件/文件夹的大图标（256px）。预览窗口把图标拉到接近缩略图大小，
+    /// 16px 小图标会被放糊，这里直接向 Shell 要 256 的图像。
+    /// </summary>
+    public static ImageSource? GetLargeIcon(string path, bool? knownIsDirectory)
+    {
+        try
+        {
+            var iid = typeof(IShellItemImageFactory).GUID;
+            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var item);
+            if (item is IShellItemImageFactory factory)
+            {
+                var flags = SIIGBF.IconOnly | SIIGBF.BiggerSizeOk;
+                var hr = factory.GetImage(new ShellSize { cx = 256, cy = 256 }, flags, out var bitmapHandle);
+                if (hr == 0 && bitmapHandle != IntPtr.Zero)
+                {
+                    try
+                    {
+                        var source = Imaging.CreateBitmapSourceFromHBitmap(
+                            bitmapHandle, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                        source.Freeze();
+                        return source;
+                    }
+                    finally
+                    {
+                        DeleteObject(bitmapHandle);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Shell 拿不到就退回小图标，至少不会崩。
+        }
+
+        return GetIcon(path, knownIsDirectory);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ShellSize
+    {
+        public int cx;
+        public int cy;
+    }
+
+    [Flags]
+    private enum SIIGBF
+    {
+        ResizeToFit = 0,
+        BiggerSizeOk = 1,
+        IconOnly = 4
+    }
+
+    [ComImport]
+    [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemImageFactory
+    {
+        [PreserveSig]
+        int GetImage(ShellSize size, SIIGBF flags, out IntPtr phbm);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void SHCreateItemFromParsingName(
+        [MarshalAs(UnmanagedType.LPWStr)] string path,
+        IntPtr parent,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out object shellItem);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr hObject);
+
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
 

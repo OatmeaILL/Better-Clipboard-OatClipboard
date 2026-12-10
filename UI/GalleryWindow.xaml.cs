@@ -260,7 +260,8 @@ public partial class GalleryWindow : Window
 
     private void ShowIcon(Image target, string path, bool isDirectory)
     {
-        target.Source = FileIconConverter.GetIcon(path, isDirectory);
+        // 预览里图标会铺到接近缩略图的尺寸，用 256px 大图标，别再拿 16px 小图标去放大。
+        target.Source = FileIconConverter.GetLargeIcon(path, isDirectory);
         target.Stretch = Stretch.Uniform;
         target.Margin = new Thickness(22, 18, 22, 6);
     }
