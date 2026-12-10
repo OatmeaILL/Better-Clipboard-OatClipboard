@@ -355,11 +355,17 @@ public partial class MainWindow : Window
         // 这里不要用 BitmapCache：窗口此时还是 Opacity=0，WPF 可能跳过绘制，
         // 缓存里就是一张空/全黑位图，淡入时表现为"黑一下"。退场时窗口已绘制完成，才适合缓存。
 
+        // 入场期间先卸掉投影：AllowsTransparency 下是软件渲染，每帧重算模糊阴影是掉帧的大头，
+        // 而淡入阶段影子本来就看不出来。动画结束后原样装回去。
+        var shadow = ShadowBorder.Effect;
+        ShadowBorder.Effect = null;
+
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
         fade.Completed += (_, _) =>
         {
             BeginAnimation(OpacityProperty, null);
             Opacity = 1;
+            ShadowBorder.Effect = shadow;
         };
 
         var rise = new DoubleAnimation(EnterOffset, 0, TimeSpan.FromMilliseconds(240))

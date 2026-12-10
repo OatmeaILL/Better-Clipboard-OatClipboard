@@ -294,6 +294,17 @@ public partial class GalleryWindow : Window
         }
     }
 
+    /// <summary>非置顶时，点击窗口外（窗口失活）自动退场。</summary>
+    private void Window_Deactivated(object sender, EventArgs e)
+    {
+        if (Topmost)
+        {
+            return;
+        }
+
+        Close();
+    }
+
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)

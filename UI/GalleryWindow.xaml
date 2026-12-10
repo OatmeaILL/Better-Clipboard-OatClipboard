@@ -7,10 +7,12 @@
         MinWidth="330" MinHeight="240"
         WindowStyle="None"
         ResizeMode="CanResize"
+        ShowInTaskbar="False"
         Background="{DynamicResource WindowBgBrush}"
         WindowStartupLocation="Manual"
         FontFamily="{DynamicResource AppFont}"
         UseLayoutRounding="True"
+        Deactivated="Window_Deactivated"
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <shell:WindowChrome.WindowChrome>

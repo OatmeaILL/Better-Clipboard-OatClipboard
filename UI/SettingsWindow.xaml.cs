@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using OatClipboard.Core;
 
 namespace OatClipboard.UI;
@@ -15,6 +17,11 @@ public partial class SettingsWindow : Window
 
     /// <summary>初始化控件时不要触发事件，否则会把用户设置覆盖掉。</summary>
     private bool _loading;
+
+    /// <summary>弹出系统确认框期间窗口会失活，这时不要顺手把设置窗口关掉。</summary>
+    private bool _suppressAutoHide;
+
+    private const double SlideInOffset = 36;
 
     public SettingsWindow(App app)
     {
@@ -33,6 +40,46 @@ public partial class SettingsWindow : Window
         TrashRetentionBox.Text = app.Settings.TrashRetentionDays.ToString();
         ClearOnStartupSwitch.IsChecked = app.Settings.ClearOnStartup;
         _loading = false;
+
+        Loaded += OnLoaded;
+    }
+
+    /// <summary>从右侧轻微滑入并淡入，和文本预览、缩略图窗口保持一致。</summary>
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        RootShift.X = SlideInOffset;
+        Root.Opacity = 0;
+
+        var slide = new DoubleAnimation(SlideInOffset, 0, TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        slide.Completed += (_, _) =>
+        {
+            RootShift.BeginAnimation(TranslateTransform.XProperty, null);
+            RootShift.X = 0;
+        };
+
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+        fade.Completed += (_, _) =>
+        {
+            Root.BeginAnimation(OpacityProperty, null);
+            Root.Opacity = 1;
+        };
+
+        RootShift.BeginAnimation(TranslateTransform.XProperty, slide);
+        Root.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>非置顶时，点击窗口外（窗口失活）自动退场；置顶或弹模态框时不关。</summary>
+    private void Window_Deactivated(object sender, EventArgs e)
+    {
+        if (Topmost || _suppressAutoHide)
+        {
+            return;
+        }
+
+        Close();
     }
 
     /// <summary>按当前语言重新设置窗口里所有静态文案。</summary>
@@ -183,7 +230,16 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _app.SetOverrideWinV(WinVSwitch.IsChecked == true);
+        // 切换接管会弹系统确认框，期间本窗口会失活，别让交接行为把它关掉。
+        _suppressAutoHide = true;
+        try
+        {
+            _app.SetOverrideWinV(WinVSwitch.IsChecked == true);
+        }
+        finally
+        {
+            _suppressAutoHide = false;
+        }
 
         // 用户可能在中途取消确认，以实际结果为准。
         _loading = true;

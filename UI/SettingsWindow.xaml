@@ -7,10 +7,12 @@
         MinWidth="380" MinHeight="420"
         WindowStyle="None"
         ResizeMode="CanResize"
+        ShowInTaskbar="False"
         Background="{DynamicResource WindowBgBrush}"
         WindowStartupLocation="CenterScreen"
         FontFamily="{DynamicResource AppFont}"
         UseLayoutRounding="True"
+        Deactivated="Window_Deactivated"
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <shell:WindowChrome.WindowChrome>
@@ -142,6 +144,9 @@
     </Window.Resources>
 
     <Border x:Name="Root" BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="RootShift" />
+        </Border.RenderTransform>
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="38" />
