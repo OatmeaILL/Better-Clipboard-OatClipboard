@@ -20,10 +20,17 @@ internal static class AnimationHelper
     /// </summary>
     public const int FrameRate = 240;
 
+    /// <summary>
+    /// 退场用的帧率。窗口整体淡出在不透明窗口上走分层窗口，
+    /// 追满刷新率会让 alpha 更新和 DWM 合成对不齐，隐藏后可能残留旧表面；
+    /// 120 是既能看出比 60 顺、又不会和合成错位的折中值。
+    /// </summary>
+    public const int ExitFrameRate = 120;
+
     /// <summary>让动画跟随显示器刷新率，而不是封顶 60fps。</summary>
-    public static T Smooth<T>(this T animation) where T : AnimationTimeline
+    public static T Smooth<T>(this T animation, int frameRate = FrameRate) where T : AnimationTimeline
     {
-        Timeline.SetDesiredFrameRate(animation, FrameRate);
+        Timeline.SetDesiredFrameRate(animation, frameRate);
         return animation;
     }
 }

@@ -320,10 +320,10 @@ public partial class MainWindow : Window
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
             };
 
-            // 退场故意不套高帧率：窗口整体 Opacity 动画在不透明窗口上走分层窗口，
-            // 更新频率和 DWM 合成对不齐时会留下上一帧的窗口表面，看起来就是个黑框。
-            // 150ms 的淡出本来也看不出帧率差别。
+            // 退场用 120 帧而不是满刷新率：窗口整体 Opacity 走分层窗口，
+            // 频率太高会和 DWM 合成错位、隐藏后残留旧表面（黑框）。
             var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
+            fade.Smooth(AnimationHelper.ExitFrameRate);
 
             var finished = 0;
             void OnDone()
@@ -361,8 +361,9 @@ public partial class MainWindow : Window
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };
 
-        // 同上：位移可以高帧率，整体淡出保持系统默认，避免隐藏后残留窗口表面。
+        // 同上：位移可以高帧率，整体淡出保持 120 帧，避免隐藏后残留窗口表面。
         var edgeFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
+        edgeFade.Smooth(AnimationHelper.ExitFrameRate);
 
         var edgeFinished = 0;
         void OnEdgeDone()
