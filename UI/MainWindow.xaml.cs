@@ -319,10 +319,11 @@ public partial class MainWindow : Window
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
             };
-            sink.Smooth();
 
+            // 退场故意不套高帧率：窗口整体 Opacity 动画在不透明窗口上走分层窗口，
+            // 更新频率和 DWM 合成对不齐时会留下上一帧的窗口表面，看起来就是个黑框。
+            // 150ms 的淡出本来也看不出帧率差别。
             var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
-            fade.Smooth();
 
             var finished = 0;
             void OnDone()
@@ -359,10 +360,9 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };
-        slide.Smooth();
 
+        // 同上：位移可以高帧率，整体淡出保持系统默认，避免隐藏后残留窗口表面。
         var edgeFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
-        edgeFade.Smooth();
 
         var edgeFinished = 0;
         void OnEdgeDone()
@@ -386,16 +386,19 @@ public partial class MainWindow : Window
     {
         StopScrollAnimation();
 
-        // 必须先隐藏再复位。窗口还可见时把 Opacity 拉回 1、卸掉位图缓存，
-        // 会露出一帧完整的不透明面板——就是用户看到的"黑矩形闪一下"。
+        // 先隐藏，再清理状态。窗口还在屏幕上时改这些属性，DWM 会把旧表面重新画出来。
         Hide();
 
         _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
         _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
         _panelShift.X = 0;
         _panelShift.Y = 0;
+
+        // 保持透明，不要复位成 1：隐藏后立刻变成不透明，分层窗口会把上一帧的深色表面
+        // 画回来，就是那个"黑框残留"。下次 ShowAnimated 会先设 0 再淡入。
         BeginAnimation(OpacityProperty, null);
-        Opacity = 1;
+        Opacity = 0;
+
         Panel.CacheMode = null;
         _isHiding = false;
     }
