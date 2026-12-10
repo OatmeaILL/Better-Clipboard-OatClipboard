@@ -22,6 +22,11 @@ public partial class TextWindow : Window
     private double _fontSize = 12.5;
     private string _shortTitle = string.Empty;
 
+    /// <summary>已经在关闭流程中，避免再次 Close 抛"窗口关闭期间无法..."。</summary>
+    private bool _closing;
+
+    private readonly DateTime _shownAt = DateTime.UtcNow;
+
     public TextWindow(string title, string text)
     {
         InitializeComponent();
@@ -97,12 +102,25 @@ public partial class TextWindow : Window
     /// <summary>非置顶时，点击窗口外（窗口失活）自动退场。</summary>
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (Topmost)
+        if (Topmost || _closing)
         {
             return;
         }
 
-        Close();
+        // 显示瞬间可能因主面板让位而短暂失活，200ms 内不关，避免"一闪就没"和 Close 重入。
+        if ((DateTime.UtcNow - _shownAt).TotalMilliseconds < 200)
+        {
+            return;
+        }
+
+        _closing = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsVisible)
+            {
+                Close();
+            }
+        }));
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

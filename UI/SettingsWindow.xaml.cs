@@ -21,6 +21,11 @@ public partial class SettingsWindow : Window
     /// <summary>弹出系统确认框期间窗口会失活，这时不要顺手把设置窗口关掉。</summary>
     private bool _suppressAutoHide;
 
+    /// <summary>已经在关闭流程中，避免再次 Close 抛"窗口关闭期间无法..."。</summary>
+    private bool _closing;
+
+    private readonly DateTime _shownAt = DateTime.UtcNow;
+
     private const double SlideInOffset = 36;
 
     public SettingsWindow(App app)
@@ -74,12 +79,26 @@ public partial class SettingsWindow : Window
     /// <summary>非置顶时，点击窗口外（窗口失活）自动退场；置顶或弹模态框时不关。</summary>
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (Topmost || _suppressAutoHide)
+        if (Topmost || _suppressAutoHide || _closing)
         {
             return;
         }
 
-        Close();
+        // 刚显示的瞬间可能因为主面板让位而短暂失活。这时既不该关（会"一闪就没"），
+        // 也不能同步 Close（Show/Close 重叠会抛"在窗口关闭期间无法..."）。留个 200ms 缓冲。
+        if ((DateTime.UtcNow - _shownAt).TotalMilliseconds < 200)
+        {
+            return;
+        }
+
+        _closing = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsVisible)
+            {
+                Close();
+            }
+        }));
     }
 
     /// <summary>按当前语言重新设置窗口里所有静态文案。</summary>

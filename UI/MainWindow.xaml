@@ -3,13 +3,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:core="clr-namespace:OatClipboard.Core"
         xmlns:ui="clr-namespace:OatClipboard.UI"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="OatClipboard"
         Width="372"
         Height="560"
         WindowStyle="None"
         ResizeMode="NoResize"
-        AllowsTransparency="True"
-        Background="Transparent"
+        Background="{DynamicResource WindowBgBrush}"
         ShowInTaskbar="False"
         Topmost="True"
         WindowStartupLocation="Manual"
@@ -17,6 +17,15 @@
         UseLayoutRounding="True"
         Deactivated="Window_Deactivated"
         PreviewKeyDown="Window_PreviewKeyDown">
+
+    <!--
+      不透明窗口 + 系统窗口框架：AllowsTransparency 会让 WPF 退回软件渲染、180Hz 也用不上，
+      改成不透明后用 DWM 的圆角和系统阴影，硬件加速恢复，动画才跟得上屏幕刷新率。
+    -->
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="0"
+                            GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
         <ui:ThumbnailConverter x:Key="ThumbConverter" />
@@ -397,20 +406,13 @@
     </Window.Resources>
 
     <!--
-      投影单独放在静态背景层：列表内容变化时只有上层内容重绘，
-      模糊效果不用跟着整块重算（实测 DropShadowEffect 每次重绘约 8ms）。
-      位移和缓存都作用在最外层 Grid 上，动画时投影与内容一起移动。
+      硬件加速后不再自绘投影：窗口不透明，圆角交给 DWM（Win11 自动圆角），
+      内容铺满客户区，去掉了原来 12px 的透明外圈。
     -->
-    <Grid x:Name="Panel" Margin="12">
-        <Border x:Name="ShadowBorder" CornerRadius="12" Background="{DynamicResource WindowBgBrush}">
-            <Border.Effect>
-                <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="6" Direction="270"
-                                  Opacity="{DynamicResource ShadowOpacity}" />
-            </Border.Effect>
-        </Border>
+    <Grid x:Name="Panel" Margin="0">
+        <Border x:Name="ShadowBorder" Background="{DynamicResource WindowBgBrush}" />
 
-        <Border CornerRadius="12"
-                Background="{DynamicResource WindowBgBrush}"
+        <Border Background="{DynamicResource WindowBgBrush}"
                 BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1">
 
         <Grid>

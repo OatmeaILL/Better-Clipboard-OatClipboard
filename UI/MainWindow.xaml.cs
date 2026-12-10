@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -192,6 +193,29 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>DWMWA_WINDOW_CORNER_PREFERENCE，Win11 起支持。</summary>
+    private const int WindowCornerPreference = 33;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+
+        // 不透明无边框窗口交给 DWM 画圆角。Win10 上没有这个属性，调用失败也无妨（方角可用）。
+        try
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            var round = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(handle, WindowCornerPreference, ref round, sizeof(int));
+        }
+        catch
+        {
+            // 老系统没有这个接口。
+        }
+    }
+
     /// <summary>在鼠标位置显示面板：先按物理像素摆好位置，再原地淡入。</summary>
     public void ShowAnimated()
     {
@@ -355,17 +379,11 @@ public partial class MainWindow : Window
         // 这里不要用 BitmapCache：窗口此时还是 Opacity=0，WPF 可能跳过绘制，
         // 缓存里就是一张空/全黑位图，淡入时表现为"黑一下"。退场时窗口已绘制完成，才适合缓存。
 
-        // 入场期间先卸掉投影：AllowsTransparency 下是软件渲染，每帧重算模糊阴影是掉帧的大头，
-        // 而淡入阶段影子本来就看不出来。动画结束后原样装回去。
-        var shadow = ShadowBorder.Effect;
-        ShadowBorder.Effect = null;
-
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
         fade.Completed += (_, _) =>
         {
             BeginAnimation(OpacityProperty, null);
             Opacity = 1;
-            ShadowBorder.Effect = shadow;
         };
 
         var rise = new DoubleAnimation(EnterOffset, 0, TimeSpan.FromMilliseconds(240))
@@ -1533,6 +1551,23 @@ public partial class MainWindow : Window
         {
             Log.Warn($"切换分类耗时 {elapsedMs:0.0} ms（{_kindFilter}，{_store.Entries.Count} 条）");
         }
+
+        FadeListIn();
+    }
+
+    /// <summary>切换分类后给列表一个很短的淡入，避免内容"啪"一下整屏替换的割裂感。</summary>
+    private void FadeListIn()
+    {
+        var fade = new DoubleAnimation(0.55, 1, TimeSpan.FromMilliseconds(110))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        fade.Completed += (_, _) =>
+        {
+            EntryList.BeginAnimation(OpacityProperty, null);
+            EntryList.Opacity = 1;
+        };
+        EntryList.BeginAnimation(OpacityProperty, fade);
     }
 
     /// <summary>
