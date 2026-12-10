@@ -1,68 +1,88 @@
 # OatClipboard
 
-**English** | [中文](README.zh-CN.md)
+**中文** | [English](README.en.md)
 
-A small clipboard manager for Windows. It replaces the built-in Win+V history with something that doesn't randomly lose entries. Written in C# / WPF on .NET 10, with no third-party dependencies.
+Windows 剪贴板管理器，用来替代系统自带的 Win+V。C# / WPF，.NET 10，零第三方依赖。
 
-## Why
+<p align="center">
+  <img src="design/demo/main-zh.png" width="372" alt="主面板">
+</p>
 
-Win+V sometimes drops items for no obvious reason. OatClipboard keeps every copy in a gzip-compressed index plus PNG caches, and nothing leaves the machine.
+## 为什么做这个
 
-## Features
+Win+V 有时会毫无理由地丢内容。OatClipboard 把每次复制都写进本地的 gzip 索引和 PNG 缓存，数据不出这台机器。
 
-- Stores text, rich text (RTF/HTML), clipboard images, image files, and files/folders
-- Pin, search, filter by type, and a trash you can restore from
-- Click an entry to write it back and paste it into the window you came from
-- Optional takeover of Win+V — disables Explorer's own shortcut and restarts Explorer once
-- Light, dark, or follow-system theme
-- Chinese and English interface
-- Everything lives in `data\` next to the executable
+## 功能
 
-## Requirements
+- 文本、富文本（RTF / HTML）、剪贴板图片、图片文件、文件和文件夹
+- 置顶、搜索、按类型筛选，回收站可恢复
+- 点条目写回剪贴板，并自动粘贴回原来的窗口
+- 可接管 Win+V：禁用资源管理器自带的快捷键，改为打开 OatClipboard
+- 浅色、深色、跟随系统
+- 中英文界面，在设置里随时切换
+- 所有数据都在程序旁边的 `data\`
 
-- Windows 10 or 11 (x64 or ARM64)
+### 展开文件
+
+一条记录里可能有多个文件。展开后单击粘贴单个，`Ctrl` + 单击多选，空白处拖动框选，右键可以粘贴、另存为或从记录中移除。移除只改历史记录，不会动源文件。
+
+<p align="center">
+  <img src="design/demo/gallery-zh.png" width="430" alt="展开文件">
+</p>
+
+### 设置
+
+语言、主题、快捷键、开机启动、Win+V 接管、每批加载数量、历史清理，都在一个窗口里。
+
+<p align="center">
+  <img src="design/demo/settings-zh.png" width="430" alt="设置">
+</p>
+
+## 环境要求
+
+- Windows 10 或 11（x64 / ARM64）
 - .NET 10 Desktop Runtime
 
-Keep the program in a folder you can write to. It stores history next to the executable, so `C:\Program Files` won't work.
+程序要放在有写权限的目录。历史存在 exe 旁边，`C:\Program Files` 写不进去。
 
-### Running on another PC
-
-The build above needs .NET 10 Desktop Runtime installed. To make a standalone build that runs without it:
-
-```powershell
-dotnet publish -c Release -r win-x64 --self-contained
-```
-
-Use `-r win-arm64` on ARM devices.
-
-## Build
+## 构建
 
 ```powershell
 dotnet build -c Release
 ```
 
-Output: `bin\Release\net10.0-windows\OatClipboard.exe`
+产物：`bin\Release\net10.0-windows\OatClipboard.exe`
 
-## Run
+### 给别的电脑用
+
+上面的构建依赖目标机器装 .NET 10 Desktop Runtime。要做成独立版本：
+
+```powershell
+dotnet publish -c Release -r win-x64 --self-contained
+```
+
+ARM 设备把 `win-x64` 换成 `win-arm64`。
+
+## 运行
 
 ```powershell
 .\bin\Release\net10.0-windows\OatClipboard.exe --show
 ```
 
-`--show` opens the panel on launch. Without it, the app starts in the tray.
+带 `--show` 启动时直接打开面板；不带就直接进托盘。
 
-## Data
+## 数据
 
-| Path | Contents |
+| 路径 | 内容 |
 |---|---|
-| `data\index.json.gz` | history index (gzip) |
-| `data\settings.json` | settings |
-| `data\blobs\` | clipboard image PNGs |
-| `data\thumbs\` | thumbnails |
-| `data\log.txt` | log, rotates at 2 MB |
+| `data\index.json.gz` | 历史索引（gzip） |
+| `data\settings.json` | 设置 |
+| `data\blobs\` | 剪贴板图片原图 PNG |
+| `data\thumbs\` | 缩略图 |
+| `data\log.txt` | 日志，超过 2 MB 轮转 |
 
-## Notes
+## 说明
 
-- Files and folders are stored as paths only. OatClipboard never reads, moves, or deletes your files.
-- Images copied from the clipboard are cached as PNG. Deleting the cache can't be undone.
-- Taking over Win+V restarts Explorer once.
+- 文件和文件夹只存路径。OatClipboard 不读取、不移动、不删除你的文件。
+- 从剪贴板复制的图片缓存成 PNG，删掉缓存无法恢复。
+- 接管 Win+V 会重启一次资源管理器。
