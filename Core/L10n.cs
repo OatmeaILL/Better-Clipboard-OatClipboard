@@ -167,6 +167,7 @@ public static class L10n
         ["gallery.removed"] = "已从记录中移除 {0} 项",
         ["menu.paste"] = "粘贴",
         ["menu.removeFromRecord"] = "从记录中移除",
+        ["drag.empty"] = "没有可拖出的内容（源文件已不存在）",
 
         // 条目展示字段
         ["kind.text"] = "文本",
@@ -376,6 +377,7 @@ public static class L10n
         ["gallery.removed"] = "Removed {0} from this record",
         ["menu.paste"] = "Paste",
         ["menu.removeFromRecord"] = "Remove from record",
+        ["drag.empty"] = "Nothing to drag (the source files are gone)",
 
         // Entry display fields
         ["kind.text"] = "Text",

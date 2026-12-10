@@ -197,6 +197,8 @@
 
         <DataTemplate x:Key="EntryTemplate">
             <Grid Background="Transparent" ToolTip="{Binding TooltipText}"
+                  PreviewMouseLeftButtonDown="Card_PreviewMouseLeftButtonDown"
+                  MouseMove="Card_MouseMove"
                   MouseLeftButtonUp="Card_MouseLeftButtonUp"
                   MouseRightButtonUp="Card_MouseRightButtonUp">
                 <Grid.ColumnDefinitions>

@@ -50,6 +50,14 @@ public partial class GalleryWindow : Window
     /// <summary>弹右键菜单或另存对话框期间窗口会失焦，这时不要顺手关掉自己。</summary>
     private bool _suppressAutoHide;
 
+    /// <summary>拖动超过这个距离才算拖放，否则仍然按单击处理。</summary>
+    private const double DragThreshold = 4;
+
+    private Point _tileDragOrigin;
+
+    /// <summary>拖放刚结束时系统会补发一次鼠标抬起，这段时间内不要再触发粘贴。</summary>
+    private DateTime _suppressClickUntil;
+
     private DateTime _shownAt = DateTime.MaxValue;
 
     // 框选状态
@@ -186,6 +194,10 @@ public partial class GalleryWindow : Window
 
         card.Child = grid;
 
+        // 拖放起点从这里开始记，移动超过阈值才算拖，否则仍按单击处理。
+        card.PreviewMouseLeftButtonDown += (_, e) => _tileDragOrigin = e.GetPosition(card);
+        card.MouseMove += (_, e) => TryStartTileDrag(card, path, e);
+
         // Ctrl+单击：只切换选中，不粘贴。
         card.MouseLeftButtonDown += (_, e) =>
         {
@@ -201,7 +213,10 @@ public partial class GalleryWindow : Window
         // 普通单击：粘贴这一个文件。
         card.MouseLeftButtonUp += (_, e) =>
         {
-            if (e.Handled || Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || _banding)
+            if (e.Handled ||
+                Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ||
+                _banding ||
+                DateTime.UtcNow < _suppressClickUntil)
             {
                 return;
             }
@@ -226,6 +241,47 @@ public partial class GalleryWindow : Window
         _tiles[path] = card;
         LoadTileImage(image, path);
         return card;
+    }
+
+    /// <summary>
+    /// 把文件拖到别的程序，效果等同资源管理器里拖文件。
+    /// 拖的卡片在选中集合里时带上全部选中项，否则只拖这一张。
+    /// </summary>
+    private void TryStartTileDrag(Border card, string path, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _banding)
+        {
+            return;
+        }
+
+        var offset = e.GetPosition(card) - _tileDragOrigin;
+        if (Math.Abs(offset.X) < DragThreshold && Math.Abs(offset.Y) < DragThreshold)
+        {
+            return;
+        }
+
+        var paths = _selected.Contains(path) ? SelectedPaths() : new List<string> { path };
+        var data = ClipboardWriter.CreateDragData(paths);
+        if (data is null)
+        {
+            return;
+        }
+
+        // 拖放期间鼠标在别的窗口上，窗口失焦不能被当成"点外面"关掉。
+        _suppressAutoHide = true;
+        try
+        {
+            DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("拖放失败", ex);
+        }
+        finally
+        {
+            _suppressClickUntil = DateTime.UtcNow.AddMilliseconds(300);
+            _suppressAutoHide = false;
+        }
     }
 
     private Border CreateMoreTile(int remaining)

@@ -20,79 +20,44 @@ internal static class ClipboardWriter
 
     public static bool PutPlainText(ClipboardEntry entry, out string message) => PutCore(entry, true, out message);
 
+    /// <summary>
+    /// 构造拖放用的数据对象，不写剪贴板。条目没有可用内容时返回 null。
+    /// 拖到资源管理器就是复制文件，拖到聊天软件就是附件，和我们主动粘贴走的是同一套数据。
+    /// </summary>
+    public static DataObject? CreateDragData(ClipboardEntry entry) =>
+        TryBuild(entry, false, out var data, out _) ? data : null;
+
+    /// <summary>按路径构造拖放数据，自动滤掉已经不存在或已移动的项。</summary>
+    public static DataObject? CreateDragData(IEnumerable<string> paths)
+    {
+        var existing = paths
+            .Where(path => File.Exists(path) || Directory.Exists(path))
+            .ToArray();
+
+        if (existing.Length == 0)
+        {
+            return null;
+        }
+
+        var data = new DataObject();
+        data.SetData(DataFormats.FileDrop, existing);
+        data.SetData(PreferredDropEffectFormat, new MemoryStream(BitConverter.GetBytes(DropEffectCopy)));
+        return data;
+    }
+
     private static bool PutCore(ClipboardEntry entry, bool plainOnly, out string message)
     {
         message = string.Empty;
 
         try
         {
-            var data = new DataObject();
-
-            switch (entry.Kind)
+            if (!TryBuild(entry, plainOnly, out var data, out message))
             {
-                case EntryKind.Text:
-                case EntryKind.RichText:
-                    if (entry.Text is null)
-                    {
-                        message = L10n.T("clip.textLost");
-                        return false;
-                    }
-
-                    data.SetData(DataFormats.UnicodeText, entry.Text);
-                    if (!plainOnly && entry.Kind == EntryKind.RichText)
-                    {
-                        if (!string.IsNullOrEmpty(entry.Rtf))
-                        {
-                            data.SetData(DataFormats.Rtf, entry.Rtf);
-                        }
-
-                        if (!string.IsNullOrEmpty(entry.Html))
-                        {
-                            data.SetData(DataFormats.Html, entry.Html);
-                        }
-                    }
-
-                    message = plainOnly ? L10n.T("clip.copiedPlain") : L10n.T("clip.copied");
-                    break;
-
-                case EntryKind.Image:
-                    if (entry.BlobFullPath is not { } blob || !File.Exists(blob))
-                    {
-                        message = L10n.T("clip.imageLost");
-                        return false;
-                    }
-
-                    var bytes = File.ReadAllBytes(blob);
-                    data.SetData(DataFormats.Bitmap, DecodePng(bytes));
-                    data.SetData(PngFormat, new MemoryStream(bytes));
-                    message = "已复制图片";
-                    break;
-
-                case EntryKind.Images:
-                case EntryKind.Files:
-                    // 图片文件与普通文件共用同一套写回逻辑：只写路径，强制复制语义。
-                    var all = entry.Files ?? new List<string>();
-                    var existing = all.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray();
-                    if (existing.Length == 0)
-                    {
-                        message = L10n.T("clip.filesLost");
-                        return false;
-                    }
-
-                    data.SetData(DataFormats.FileDrop, existing);
-                    data.SetData(PreferredDropEffectFormat, new MemoryStream(BitConverter.GetBytes(DropEffectCopy)));
-                    message = existing.Length == all.Count
-                        ? L10n.F("clip.copiedFiles", existing.Length)
-                        : L10n.F("clip.copiedFilesPartial", existing.Length, all.Count - existing.Length);
-                    break;
-
-                default:
-                    message = L10n.T("clip.unsupported");
-                    return false;
+                return false;
             }
 
             // copy: true 让数据落到系统剪切板，本程序退出后依然可用。
-            Clipboard.SetDataObject(data, true);
+            Clipboard.SetDataObject(data!, true);
             return true;
         }
         catch (Exception ex)
@@ -100,6 +65,79 @@ internal static class ClipboardWriter
             Log.Error("写入剪切板失败", ex);
             message = L10n.T("clip.writeFailed") + ex.Message;
             return false;
+        }
+    }
+
+    /// <summary>把条目转成 DataObject。PUT 和拖放共用，避免两处格式不一致。</summary>
+    private static bool TryBuild(ClipboardEntry entry, bool plainOnly, out DataObject? data, out string message)
+    {
+        message = string.Empty;
+        data = null;
+
+        switch (entry.Kind)
+        {
+            case EntryKind.Text:
+            case EntryKind.RichText:
+                if (entry.Text is null)
+                {
+                    message = L10n.T("clip.textLost");
+                    return false;
+                }
+
+                data = new DataObject();
+                data.SetData(DataFormats.UnicodeText, entry.Text);
+                if (!plainOnly && entry.Kind == EntryKind.RichText)
+                {
+                    if (!string.IsNullOrEmpty(entry.Rtf))
+                    {
+                        data.SetData(DataFormats.Rtf, entry.Rtf);
+                    }
+
+                    if (!string.IsNullOrEmpty(entry.Html))
+                    {
+                        data.SetData(DataFormats.Html, entry.Html);
+                    }
+                }
+
+                message = plainOnly ? L10n.T("clip.copiedPlain") : L10n.T("clip.copied");
+                return true;
+
+            case EntryKind.Image:
+                if (entry.BlobFullPath is not { } blob || !File.Exists(blob))
+                {
+                    message = L10n.T("clip.imageLost");
+                    return false;
+                }
+
+                var bytes = File.ReadAllBytes(blob);
+                data = new DataObject();
+                data.SetData(DataFormats.Bitmap, DecodePng(bytes));
+                data.SetData(PngFormat, new MemoryStream(bytes));
+                message = L10n.T("clip.copied");
+                return true;
+
+            case EntryKind.Images:
+            case EntryKind.Files:
+                // 图片文件与普通文件共用同一套写回逻辑：只写路径，强制复制语义。
+                var all = entry.Files ?? new List<string>();
+                var existing = all.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray();
+                if (existing.Length == 0)
+                {
+                    message = L10n.T("clip.filesLost");
+                    return false;
+                }
+
+                data = new DataObject();
+                data.SetData(DataFormats.FileDrop, existing);
+                data.SetData(PreferredDropEffectFormat, new MemoryStream(BitConverter.GetBytes(DropEffectCopy)));
+                message = existing.Length == all.Count
+                    ? L10n.F("clip.copiedFiles", existing.Length)
+                    : L10n.F("clip.copiedFilesPartial", existing.Length, all.Count - existing.Length);
+                return true;
+
+            default:
+                message = L10n.T("clip.unsupported");
+                return false;
         }
     }
 

@@ -232,7 +232,11 @@ public partial class MainWindow : Window
     public void ShowAnimated()
     {
         // 子窗口打开期间会临时取消置顶，每次唤出都要恢复，否则面板会被别的窗口盖住。
-        Topmost = true;
+        // 但还有子窗口开着时不能抢回来，否则面板会压住它们。
+        if (_openChildCount == 0)
+        {
+            Topmost = true;
+        }
 
         if (_isHiding)
         {
@@ -270,7 +274,9 @@ public partial class MainWindow : Window
 
         BeginAnimation(OpacityProperty, null);
         Opacity = 0;
-        _suppressAutoHide = false;
+
+        // 子窗口还开着就继续保持抑制，否则点一下就收起、把子窗口晾在外面。
+        _suppressAutoHide = _openChildCount > 0;
         Show();
         RefreshEntries();
         PrewarmThumbnails();
@@ -547,16 +553,35 @@ public partial class MainWindow : Window
         });
     }
 
+    /// <summary>当前开着几个子窗口。全部关掉后才恢复面板的置顶和自动收起。</summary>
+    private int _openChildCount;
+
     /// <summary>
-    /// 交给子窗口：主面板直接收起。
-    /// 面板是置顶窗口，只要它还在屏幕上，用户就会觉得"查看器把主窗口一起绑架置顶"；
-    /// 收起之后子窗口是普通窗口，Z 序完全由用户点击决定。
+    /// 打开子窗口时保留主面板。子窗口摆在面板右侧，不遮挡，留着面板能看清是从哪一项展开的。
+    /// 面板是置顶窗口，必须让出置顶，否则会压住子窗口和其他程序。
     /// </summary>
-    private void HandOffToChild()
+    private void KeepOpenForChild()
     {
         StopScrollAnimation();
+        _openChildCount++;
         _suppressAutoHide = true;
-        Hide();
+        ScreenPlacement.MakeNonTopmost(new WindowInteropHelper(this).Handle);
+    }
+
+    /// <summary>一个子窗口关闭了。还有别的开着就继续让位。</summary>
+    private void ReleaseChildSlot()
+    {
+        _openChildCount = Math.Max(0, _openChildCount - 1);
+        if (_openChildCount > 0)
+        {
+            return;
+        }
+
+        _suppressAutoHide = false;
+        if (IsVisible)
+        {
+            ScreenPlacement.MakeTopmost(new WindowInteropHelper(this).Handle);
+        }
     }
 
     /// <summary>同一个条目的查看器只保留一个，重复右键时激活已经打开的那个。</summary>
@@ -581,7 +606,7 @@ public partial class MainWindow : Window
                 _childWindows.Remove(key);
             }
 
-            _suppressAutoHide = false;
+            ReleaseChildSlot();
         };
     }
 
@@ -901,7 +926,8 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _suppressAutoHide = false;
+            // 子窗口还开着就继续保持抑制，别把面板一起放回去。
+            _suppressAutoHide = _openChildCount > 0;
         }
     }
 
@@ -952,7 +978,8 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _suppressAutoHide = false;
+            // 子窗口还开着就继续保持抑制，别把面板一起放回去。
+            _suppressAutoHide = _openChildCount > 0;
         }
     }
 
@@ -1077,7 +1104,7 @@ public partial class MainWindow : Window
         ScreenPlacement.PlaceRightOf(handle, new WindowInteropHelper(this).Handle, 6);
         ScreenPlacement.MakeNonTopmost(handle);
 
-        HandOffToChild();
+        KeepOpenForChild();
         window.Show();
 
         // Show 之后 WPF 会重新调整一次 Z 序，这里再取消一次置顶，确保它只是普通窗口。
@@ -1109,7 +1136,7 @@ public partial class MainWindow : Window
         var handle = new WindowInteropHelper(window).EnsureHandle();
         ScreenPlacement.PlaceRightOf(handle, new WindowInteropHelper(this).Handle, 6);
 
-        HandOffToChild();
+        KeepOpenForChild();
         window.Show();
         ScreenPlacement.MakeNonTopmost(handle);
         window.Activate();
@@ -1122,26 +1149,20 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 设置窗摆在面板右侧，两者并排不遮挡，所以面板保持显示。
         var handle = new WindowInteropHelper(this).Handle;
-
-        // 设置窗摆在面板右侧，两者并排不遮挡，所以面板保持显示：
-        // 收起面板会让设置窗的滑入动画失去参照，看起来像"凭空冒出来一个窗口"。
-        // 但要取消置顶，否则面板是置顶窗口，会压住设置窗和其他程序。
-        _suppressAutoHide = true;
-        ScreenPlacement.MakeNonTopmost(handle);
 
         if (app.HasSettingsWindow)
         {
+            // 已经开着，只把它拉到前面。面板可能刚被热键重新唤出成置顶状态，这里再让一次位。
+            _suppressAutoHide = true;
+            ScreenPlacement.MakeNonTopmost(handle);
             app.ShowSettings();
             return;
         }
 
-        app.ShowSettings(() =>
-        {
-            // 设置窗关掉后恢复面板的置顶与自动收起。
-            _suppressAutoHide = false;
-            ScreenPlacement.MakeTopmost(handle);
-        }, handle);
+        KeepOpenForChild();
+        app.ShowSettings(ReleaseChildSlot, handle);
     }
 
     /// <summary>回收站里的卡片只提供"恢复 / 彻底删除"两个动作。</summary>
@@ -1437,9 +1458,87 @@ public partial class MainWindow : Window
         PasteEntry(entry);
     }
 
+    /// <summary>拖动超过这个距离才算拖放，否则仍然按单击处理。</summary>
+    private const double DragThreshold = 4;
+
+    private Point _cardDragOrigin;
+    private bool _cardDragArmed;
+
+    /// <summary>拖放刚结束时系统会补发一次鼠标抬起，这段时间内不要再触发粘贴。</summary>
+    private DateTime _suppressClickUntil;
+
+    private void Card_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _cardDragOrigin = e.GetPosition(this);
+        _cardDragArmed = true;
+    }
+
+    private void Card_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_cardDragArmed || e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+
+        var offset = e.GetPosition(this) - _cardDragOrigin;
+        if (Math.Abs(offset.X) < DragThreshold && Math.Abs(offset.Y) < DragThreshold)
+        {
+            return;
+        }
+
+        _cardDragArmed = false;
+        if (sender is FrameworkElement { DataContext: ClipboardEntry entry })
+        {
+            BeginDrag(entry);
+        }
+    }
+
+    /// <summary>
+    /// 把条目拖到别的程序，效果等同于资源管理器里拖文件：
+    /// 目标是资源管理器就复制文件，是聊天软件就加附件，是文本框就插入文本。
+    /// </summary>
+    private void BeginDrag(ClipboardEntry entry)
+    {
+        var data = ClipboardWriter.CreateDragData(entry);
+        if (data is null)
+        {
+            ShowToast(L10n.T("drag.empty"), true);
+            return;
+        }
+
+        var handle = new WindowInteropHelper(this).Handle;
+
+        // 拖放期间鼠标在别的窗口上，面板失焦不能被当成"点外面"收起来。
+        _suppressAutoHide = true;
+        ScreenPlacement.MakeNonTopmost(handle);
+
+        try
+        {
+            DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("拖放失败", ex);
+        }
+        finally
+        {
+            _suppressClickUntil = DateTime.UtcNow.AddMilliseconds(300);
+
+            // 子窗口开着时不能把面板抢回置顶层。
+            if (_openChildCount == 0)
+            {
+                ScreenPlacement.MakeTopmost(handle);
+            }
+
+            _suppressAutoHide = _openChildCount > 0;
+        }
+    }
+
     private void Card_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton != MouseButton.Left || IsInsideButton(e.OriginalSource as DependencyObject))
+        if (e.ChangedButton != MouseButton.Left ||
+            IsInsideButton(e.OriginalSource as DependencyObject) ||
+            DateTime.UtcNow < _suppressClickUntil)
         {
             return;
         }
