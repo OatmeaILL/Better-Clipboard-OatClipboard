@@ -13,13 +13,17 @@ namespace OatClipboard.UI;
 /// <summary>
 /// 把缩略图路径变成图像。带缓存，并且用 OnLoad 读完后立刻释放文件句柄。
 /// 缓存按先进先出淘汰，不会一次性清空——滚动时突然全部重新解码就是卡顿的来源。
+/// 淘汰看的是实际占用字节而不是张数：缩略图最长边 192px、32bpp，一张约 144KB，
+/// 旧的"固定 512 张"上限意味着缓存能涨到 70MB 以上。
 /// </summary>
 public sealed class ThumbnailConverter : IValueConverter
 {
-    private const int CacheLimit = 512;
+    /// <summary>缓存占用上限。约 220 张 192px 缩略图，够一屏加滚动缓冲。</summary>
+    private const long CacheLimitBytes = 32L * 1024 * 1024;
 
     private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Queue<string> Order = new();
+    private static readonly Queue<(string Path, long Bytes)> Order = new();
+    private static long _cachedBytes;
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is string path && !string.IsNullOrEmpty(path) ? Load(path) : null;
@@ -60,6 +64,8 @@ public sealed class ThumbnailConverter : IValueConverter
             return null;
         }
 
+        var bytes = EstimateBytes(image);
+
         lock (Cache)
         {
             if (Cache.ContainsKey(path))
@@ -68,17 +74,28 @@ public sealed class ThumbnailConverter : IValueConverter
             }
 
             Cache[path] = image;
-            Order.Enqueue(path);
+            Order.Enqueue((path, bytes));
+            _cachedBytes += bytes;
 
-            while (Order.Count > CacheLimit)
+            // 至少留一张，否则刚放进去的那张会被立刻挤掉。
+            while (_cachedBytes > CacheLimitBytes && Order.Count > 1)
             {
                 var oldest = Order.Dequeue();
-                Cache.Remove(oldest);
+                if (Cache.Remove(oldest.Path))
+                {
+                    _cachedBytes -= oldest.Bytes;
+                }
             }
         }
 
         return image;
     }
+
+    /// <summary>解码后的位图占的是非托管内存，按像素尺寸和位深估算。</summary>
+    private static long EstimateBytes(ImageSource image) =>
+        image is BitmapSource bitmap
+            ? (long)bitmap.PixelWidth * bitmap.PixelHeight * Math.Max(1, bitmap.Format.BitsPerPixel / 8)
+            : 0;
 
     /// <summary>后台预热：面板打开时先把缩略图解好，滚动和切换分类时就不用在界面线程解码。</summary>
     public static void Prewarm(IEnumerable<string> paths)
@@ -123,7 +140,11 @@ public sealed class FileIconConverter : IValueConverter
     private const int CacheLimit = 128;
     private const string DirectoryKey = "<dir>";
 
+    /// <summary>大图标缓存上限。256×256×32bpp 约 256KB 一张，48 张约 12MB。</summary>
+    private const int LargeCacheLimit = 48;
+
     private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, ImageSource> LargeCache = new(StringComparer.OrdinalIgnoreCase);
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
@@ -202,9 +223,20 @@ public sealed class FileIconConverter : IValueConverter
     /// <summary>
     /// 取文件/文件夹的大图标（256px）。预览窗口把图标拉到接近缩略图大小，
     /// 16px 小图标会被放糊，这里直接向 Shell 要 256 的图像。
+    /// 结果按路径缓存：一张 256×256×32bpp 约 256KB，一批加载几十个不缓存会明显吃内存和 CPU。
     /// </summary>
     public static ImageSource? GetLargeIcon(string path, bool? knownIsDirectory)
     {
+        lock (LargeCache)
+        {
+            if (LargeCache.TryGetValue(path, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        ImageSource? large = null;
+
         try
         {
             var iid = typeof(IShellItemImageFactory).GUID;
@@ -217,10 +249,9 @@ public sealed class FileIconConverter : IValueConverter
                 {
                     try
                     {
-                        var source = Imaging.CreateBitmapSourceFromHBitmap(
+                        large = Imaging.CreateBitmapSourceFromHBitmap(
                             bitmapHandle, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        source.Freeze();
-                        return source;
+                        large.Freeze();
                     }
                     finally
                     {
@@ -234,7 +265,22 @@ public sealed class FileIconConverter : IValueConverter
             // Shell 拿不到就退回小图标，至少不会崩。
         }
 
-        return GetIcon(path, knownIsDirectory);
+        if (large is null)
+        {
+            return GetIcon(path, knownIsDirectory);
+        }
+
+        lock (LargeCache)
+        {
+            if (LargeCache.Count >= LargeCacheLimit)
+            {
+                LargeCache.Clear();
+            }
+
+            LargeCache[path] = large;
+        }
+
+        return large;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -44,6 +44,9 @@ public sealed class HistoryStore
     private int _generation;
     private int _writtenGeneration;
 
+    /// <summary>上一次写盘是否还没结束。用来避免连续复制时并发序列化多份全量索引。</summary>
+    private bool _writing;
+
     public HistoryStore(AppSettings settings)
     {
         Settings = settings;
@@ -704,10 +707,30 @@ public sealed class HistoryStore
             return;
         }
 
+        if (_writing)
+        {
+            // 上一次写盘还没结束。全量序列化很贵，连续复制时不要并发跑好几份，
+            // 把定时器重新排上，等它写完再落最新快照。
+            _saveTimer.Start();
+            return;
+        }
+
         _dirty = false;
+        _writing = true;
         var snapshot = _entries.ToArray();
         var generation = ++_generation;
-        Task.Run(() => WriteIndex(snapshot, generation));
+
+        Task.Run(() =>
+        {
+            try
+            {
+                WriteIndex(snapshot, generation);
+            }
+            finally
+            {
+                _writing = false;
+            }
+        });
     }
 
     private void WriteIndex(ClipboardEntry[] snapshot, int generation)
@@ -726,8 +749,10 @@ public sealed class HistoryStore
                 var json = JsonSerializer.Serialize(snapshot, JsonOptions.Value);
                 var temp = AppPaths.CompressedIndexPath + ".tmp";
 
+                // 索引是本地文件，体积不敏感；Fastest 比 Optimal 省一大截 CPU，
+                // 连续复制时不会因为压缩把界面线程的后台 CPU 顶满。
                 using (var file = File.Create(temp))
-                using (var gzip = new GZipStream(file, CompressionLevel.Optimal))
+                using (var gzip = new GZipStream(file, CompressionLevel.Fastest))
                 using (var writer = new StreamWriter(gzip, new UTF8Encoding(false)))
                 {
                     writer.Write(json);

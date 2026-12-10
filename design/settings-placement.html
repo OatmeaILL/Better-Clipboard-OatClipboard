@@ -1,0 +1,153 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 880px; height: 800px; }
+  body {
+    font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #FFFFFF;
+    background: #0F1115;
+  }
+
+  .desktop { position: absolute; inset: 0; }
+
+  /* 主面板：正在收起，用半透明表示 */
+  .main {
+    position: absolute; left: 40px; top: 150px;
+    width: 372px; height: 560px;
+    background: #1E1E1E;
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    opacity: 0.32;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.55);
+  }
+  .main .ghost { padding: 14px; font-size: 12px; color: #9A9A9A; }
+
+  /* 设置窗：贴在主面板右侧 6px */
+  .settings {
+    position: absolute; left: 418px; top: 60px;
+    width: 430px; height: 730px;
+    background: #1E1E1E;
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    box-shadow: 0 10px 34px rgba(0,0,0,0.6);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .title {
+    height: 38px; display: flex; align-items: center; flex: none;
+    padding: 0 6px 0 14px;
+    font-size: 12.5px; font-weight: 600;
+  }
+  .title .close { margin-left: auto; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; color: #B4B4B4; }
+  .body { padding: 10px 18px 18px; overflow: hidden; }
+  .sec { font-size: 12px; font-weight: 600; margin-top: 14px; }
+  .hint { font-size: 10.5px; color: #8A8A8A; margin: 3px 0 8px; }
+  .segs { display: flex; gap: 6px; margin-bottom: 6px; }
+  .seg {
+    height: 28px; min-width: 62px; padding: 0 12px;
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px;
+  }
+  .seg.on { border-color: #4CC2FF; background: rgba(76,194,255,0.12); }
+  .row { display: flex; align-items: center; margin-top: 12px; }
+  .row .t { font-size: 12px; font-weight: 600; }
+  .row .d { font-size: 10.5px; color: #8A8A8A; margin-top: 2px; }
+  .row .grow { flex: 1; }
+  .sw { width: 36px; height: 20px; border-radius: 10px; background: #4CC2FF; position: relative; flex: none; }
+  .sw::after { content: ''; position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+  .sw.off { background: #3A3A3A; }
+  .sw.off::after { right: auto; left: 2px; }
+
+  /* 标注 */
+  .note {
+    position: absolute; left: 40px; top: 742px;
+    font-size: 12px; color: #9AA4B2; line-height: 1.7;
+  }
+  .gap {
+    position: absolute; left: 412px; top: 60px; width: 6px; height: 730px;
+    background: repeating-linear-gradient(45deg, rgba(76,194,255,0.35) 0 4px, transparent 4px 8px);
+  }
+  .tag {
+    position: absolute; left: 418px; top: 24px;
+    font-size: 11px; color: #4CC2FF;
+  }
+</style>
+</head>
+<body>
+  <div class="desktop">
+    <div class="tag">设置窗：贴在主面板右侧 6px（原来是屏幕正中）</div>
+
+    <div class="main">
+      <div class="ghost">主面板<br>（点齿轮后收起）</div>
+    </div>
+
+    <div class="gap"></div>
+
+    <div class="settings">
+      <div class="title">
+        设置
+        <div class="close">✕</div>
+      </div>
+      <div class="body">
+        <div class="sec" style="margin-top:0">语言</div>
+        <div class="hint">界面语言，立即生效。</div>
+        <div class="segs">
+          <div class="seg on">中文</div>
+          <div class="seg">English</div>
+        </div>
+
+        <div class="sec">主题</div>
+        <div class="hint">跟随系统，或强制使用浅色、深色。</div>
+        <div class="segs">
+          <div class="seg">跟随系统</div>
+          <div class="seg">浅色</div>
+          <div class="seg on">深色</div>
+        </div>
+
+        <div class="sec">快捷键</div>
+        <div class="hint">打开面板的全局热键。被其他程序占用时会自动换用下一个。</div>
+        <div class="segs">
+          <div class="seg on">Alt + V</div>
+          <div class="seg">Ctrl + Shift + V</div>
+        </div>
+
+        <div class="row">
+          <div>
+            <div class="t">开机启动</div>
+            <div class="d">登录 Windows 后自动在后台运行。</div>
+          </div>
+          <div class="grow"></div>
+          <div class="sw"></div>
+        </div>
+
+        <div class="row">
+          <div>
+            <div class="t">接管 Win + V</div>
+            <div class="d">让系统自带的剪贴板快捷键让位。</div>
+          </div>
+          <div class="grow"></div>
+          <div class="sw off"></div>
+        </div>
+
+        <div class="row">
+          <div>
+            <div class="t">启动时清空历史</div>
+            <div class="d">每次启动把未置顶的条目移入回收站。</div>
+          </div>
+          <div class="grow"></div>
+          <div class="sw off"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">
+      淡入改为<strong style="color:#fff">整个窗口一起淡入</strong>（原来是底色先出现、内容再滑进来，所以会看到"空窗口一闪"）
+    </div>
+  </div>
+</body>
+</html>

@@ -20,6 +20,9 @@ public partial class MainWindow : Window
     private const double DefaultHeight = 560;
     private const double EnterOffset = 10;
 
+    /// <summary>面板打开时后台预热的缩略图张数，够一屏多一点即可。</summary>
+    private const int PrewarmCount = 24;
+
     /// <summary>不贴边时的退场位移，只移动一小段再淡出。</summary>
     private const double SinkOffset = 14;
 
@@ -34,6 +37,7 @@ public partial class MainWindow : Window
     private readonly HistoryStore _store;
     private readonly ICollectionView _view;
     private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _searchTimer;
     private readonly TranslateTransform _panelShift = new();
     private readonly DispatcherTimer _scrollTimer;
 
@@ -120,6 +124,14 @@ public partial class MainWindow : Window
             _toastTimer.Stop();
             StatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
             UpdateStatus();
+        };
+
+        // 搜索防抖：停止输入 180ms 后才真正过滤一次。
+        _searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        _searchTimer.Tick += (_, _) =>
+        {
+            _searchTimer.Stop();
+            ApplySearch();
         };
 
         store.EntriesChanged += (_, _) => UpdateStatus();
@@ -301,8 +313,10 @@ public partial class MainWindow : Window
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
             };
+            sink.Smooth();
 
             var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(170));
+            fade.Smooth();
 
             var finished = 0;
             void OnDone()
@@ -337,6 +351,7 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };
+        slide.Smooth();
 
         slide.Completed += (_, _) => FinishHide();
         _panelShift.BeginAnimation(property, slide);
@@ -380,6 +395,7 @@ public partial class MainWindow : Window
         // 缓存里就是一张空/全黑位图，淡入时表现为"黑一下"。退场时窗口已绘制完成，才适合缓存。
 
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
+        fade.Smooth();
         fade.Completed += (_, _) =>
         {
             BeginAnimation(OpacityProperty, null);
@@ -390,6 +406,7 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
+        rise.Smooth();
         rise.Completed += (_, _) =>
         {
             _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
@@ -418,6 +435,9 @@ public partial class MainWindow : Window
     /// </summary>
     private void PrewarmThumbnails()
     {
+        // 只预热一屏多一点。全量预热会把上千张缩略图一次性解进缓存：
+        // 内存直接顶到上限，CPU 也白白解码一堆根本看不到的图。
+        // 滚动时转换器会按需解码并进缓存，不会卡。
         var paths = new List<string>();
         foreach (var entry in _store.Entries)
         {
@@ -430,6 +450,11 @@ public partial class MainWindow : Window
             if (name is not null)
             {
                 paths.Add(Path.Combine(AppPaths.ThumbsDir, name));
+            }
+
+            if (paths.Count >= PrewarmCount)
+            {
+                break;
             }
         }
 
@@ -817,6 +842,7 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
+        animation.Smooth();
 
         animation.Completed += (_, _) =>
         {
@@ -834,6 +860,7 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
+        animation.Smooth();
 
         animation.Completed += (_, _) =>
         {
@@ -1114,15 +1141,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 已经打开时只把设置窗口拉到前面，面板保持不动。
-        if (app.HasSettingsWindow)
-        {
-            app.ShowSettings();
-            return;
-        }
-
+        // 设置窗不是置顶窗口而主面板是：设置窗已经开着时如果面板还留在屏幕上，
+        // 它会压在设置窗上面，看起来就像"点齿轮什么都没发生"。所以两种情况都先收起面板。
+        // 关闭时复位抑制的回调在第一次打开时就注册过了，这里重复收起不会漏复位。
+        var anchor = new WindowInteropHelper(this).Handle;
         HandOffToChild();
-        app.ShowSettings(() => _suppressAutoHide = false);
+        app.ShowSettings(() => _suppressAutoHide = false, anchor);
     }
 
     /// <summary>回收站里的卡片只提供"恢复 / 彻底删除"两个动作。</summary>
@@ -1488,6 +1512,20 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 每敲一个键就全量过滤太贵：最多上千条 × 每条 5 万字符的 Contains。
+        // 加防抖，清空搜索时立刻生效不用等。
+        _searchTimer.Stop();
+        if (string.IsNullOrEmpty(_searchText))
+        {
+            ApplySearch();
+            return;
+        }
+
+        _searchTimer.Start();
+    }
+
+    private void ApplySearch()
+    {
         _view.Refresh();
         UpdateStatus();
         if (EntryList.Items.Count > 0)
@@ -1562,6 +1600,7 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
+        fade.Smooth();
         fade.Completed += (_, _) =>
         {
             EntryList.BeginAnimation(OpacityProperty, null);
@@ -1625,6 +1664,7 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
+        animation.Smooth();
 
         animation.Completed += (_, _) =>
         {

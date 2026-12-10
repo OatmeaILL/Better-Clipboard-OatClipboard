@@ -66,6 +66,7 @@ public partial class GalleryWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
+        slide.Smooth();
         slide.Completed += (_, _) =>
         {
             RootShift.BeginAnimation(TranslateTransform.XProperty, null);
@@ -73,6 +74,7 @@ public partial class GalleryWindow : Window
         };
 
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+        fade.Smooth();
         fade.Completed += (_, _) =>
         {
             Root.BeginAnimation(OpacityProperty, null);

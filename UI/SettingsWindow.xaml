@@ -9,7 +9,7 @@
         ResizeMode="CanResize"
         ShowInTaskbar="False"
         Background="{DynamicResource WindowBgBrush}"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         FontFamily="{DynamicResource AppFont}"
         UseLayoutRounding="True"
         Deactivated="Window_Deactivated"

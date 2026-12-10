@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using OatClipboard.Core;
 using OatClipboard.Tray;
@@ -224,8 +225,11 @@ public partial class App : Application
     /// <summary>设置窗口是否已经打开。</summary>
     public bool HasSettingsWindow => _settingsWindow is not null;
 
-    /// <summary>打开设置窗口；已经打开就只是激活它。必须在界面线程调用。</summary>
-    public void ShowSettings(Action? onClosed = null)
+    /// <summary>
+    /// 打开设置窗口；已经打开就只是激活它。必须在界面线程调用。
+    /// anchor 是参照窗口句柄：给了就摆到它右侧（和文本预览、缩略图窗一致），不给就居中。
+    /// </summary>
+    public void ShowSettings(Action? onClosed = null, IntPtr? anchor = null)
     {
         if (_settingsWindow is not null)
         {
@@ -241,7 +245,23 @@ public partial class App : Application
             onClosed?.Invoke();
         };
 
-        window.Show();
+        if (anchor is not { } reference)
+        {
+            // 从托盘菜单打开：没有参照物，居中。
+            window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            window.Show();
+        }
+        else
+        {
+            // 先拿到句柄摆好位置再显示，避免窗口先出现在别处再跳过来。
+            var handle = new WindowInteropHelper(window).EnsureHandle();
+            ScreenPlacement.PlaceRightOf(handle, reference, 6);
+            window.Show();
+
+            // Show 之后 WPF 会重新调整一次 Z 序，这里再取消一次置顶。
+            ScreenPlacement.MakeNonTopmost(handle);
+        }
+
         window.Activate();
     }
 

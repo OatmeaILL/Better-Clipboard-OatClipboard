@@ -24,7 +24,8 @@ public partial class SettingsWindow : Window
     /// <summary>已经在关闭流程中，避免再次 Close 抛"窗口关闭期间无法..."。</summary>
     private bool _closing;
 
-    private readonly DateTime _shownAt = DateTime.UtcNow;
+    /// <summary>真正显示出来的时刻。构造函数里要解析一堆模板，那段时间不算。</summary>
+    private DateTime _shownAt = DateTime.MaxValue;
 
     private const double SlideInOffset = 36;
 
@@ -52,13 +53,18 @@ public partial class SettingsWindow : Window
     /// <summary>从右侧轻微滑入并淡入，和文本预览、缩略图窗口保持一致。</summary>
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _shownAt = DateTime.UtcNow;
+
+        // 淡入必须走窗口整体不透明度：底色和系统阴影是画在窗口上的，
+        // 只让内容淡入会先弹出一个空窗口、再装进内容，看着很割裂。
         RootShift.X = SlideInOffset;
-        Root.Opacity = 0;
+        Opacity = 0;
 
         var slide = new DoubleAnimation(SlideInOffset, 0, TimeSpan.FromMilliseconds(260))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
+        slide.Smooth();
         slide.Completed += (_, _) =>
         {
             RootShift.BeginAnimation(TranslateTransform.XProperty, null);
@@ -66,14 +72,15 @@ public partial class SettingsWindow : Window
         };
 
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+        fade.Smooth();
         fade.Completed += (_, _) =>
         {
-            Root.BeginAnimation(OpacityProperty, null);
-            Root.Opacity = 1;
+            BeginAnimation(OpacityProperty, null);
+            Opacity = 1;
         };
 
         RootShift.BeginAnimation(TranslateTransform.XProperty, slide);
-        Root.BeginAnimation(OpacityProperty, fade);
+        BeginAnimation(OpacityProperty, fade);
     }
 
     /// <summary>非置顶时，点击窗口外（窗口失活）自动退场；置顶或弹模态框时不关。</summary>
@@ -91,7 +98,24 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        RequestClose();
+    }
+
+    /// <summary>
+    /// 所有关闭入口（失焦、关闭按钮、Esc）统一走这里。
+    /// 关闭按钮和 Esc 以前直接调 Close()，窗口关闭过程中会再触发一次失焦，
+    /// 于是又排了一次 Close()——就是日志里那个"窗口关闭期间无法 Close"。
+    /// </summary>
+    private void RequestClose()
+    {
+        if (_closing)
+        {
+            return;
+        }
+
         _closing = true;
+
+        // 推到消息循环末尾再关，避免和正在进行的 Show/Activate 过渡重叠。
         Dispatcher.BeginInvoke(new Action(() =>
         {
             if (IsVisible)
@@ -352,13 +376,13 @@ public partial class SettingsWindow : Window
         _app.SetTrashRetentionDays(days);
     }
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs e) => RequestClose();
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
-            Close();
+            RequestClose();
             e.Handled = true;
         }
     }
