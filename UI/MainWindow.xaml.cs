@@ -308,14 +308,14 @@ public partial class MainWindow : Window
 
         if (edge == ScreenPlacement.ExitEdge.None)
         {
-            // 非贴边：向下 14px + 淡出，170ms 内完成。
-            var sink = new DoubleAnimation(0, SinkOffset, TimeSpan.FromMilliseconds(170))
+            // 非贴边：向下 14px + 淡出，150ms 内完成。
+            var sink = new DoubleAnimation(0, SinkOffset, TimeSpan.FromMilliseconds(150))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
             };
             sink.Smooth();
 
-            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(170));
+            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
             fade.Smooth();
 
             var finished = 0;
@@ -339,6 +339,8 @@ public partial class MainWindow : Window
         }
 
         // 贴边：朝对应方向移出工作区。距离已经算到屏幕外。
+        // 同时叠加整体淡出——改成不透明窗口后，窗口底色不会跟着 Panel 的位移走，
+        // 只移动内容会在原地留下一个空的深色矩形。
         var target = edge is ScreenPlacement.ExitEdge.Top or ScreenPlacement.ExitEdge.Left
             ? -distance
             : distance;
@@ -347,19 +349,41 @@ public partial class MainWindow : Window
             ? TranslateTransform.XProperty
             : TranslateTransform.YProperty;
 
-        var slide = new DoubleAnimation(0, target, TimeSpan.FromMilliseconds(190))
+        var slide = new DoubleAnimation(0, target, TimeSpan.FromMilliseconds(150))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };
         slide.Smooth();
 
-        slide.Completed += (_, _) => FinishHide();
+        var edgeFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
+        edgeFade.Smooth();
+
+        var edgeFinished = 0;
+        void OnEdgeDone()
+        {
+            if (Interlocked.Exchange(ref edgeFinished, 1) == 1)
+            {
+                return;
+            }
+
+            FinishHide();
+        }
+
+        slide.Completed += (_, _) => OnEdgeDone();
+        edgeFade.Completed += (_, _) => OnEdgeDone();
+
         _panelShift.BeginAnimation(property, slide);
+        BeginAnimation(OpacityProperty, edgeFade);
     }
 
     private void FinishHide()
     {
         StopScrollAnimation();
+
+        // 必须先隐藏再复位。窗口还可见时把 Opacity 拉回 1、卸掉位图缓存，
+        // 会露出一帧完整的不透明面板——就是用户看到的"黑矩形闪一下"。
+        Hide();
+
         _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
         _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
         _panelShift.X = 0;
@@ -368,7 +392,6 @@ public partial class MainWindow : Window
         Opacity = 1;
         Panel.CacheMode = null;
         _isHiding = false;
-        Hide();
     }
 
     public void RequestClear()
@@ -1137,12 +1160,26 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 设置窗不是置顶窗口而主面板是：设置窗已经开着时如果面板还留在屏幕上，
-        // 它会压在设置窗上面，看起来就像"点齿轮什么都没发生"。所以两种情况都先收起面板。
-        // 关闭时复位抑制的回调在第一次打开时就注册过了，这里重复收起不会漏复位。
-        var anchor = new WindowInteropHelper(this).Handle;
-        HandOffToChild();
-        app.ShowSettings(() => _suppressAutoHide = false, anchor);
+        var handle = new WindowInteropHelper(this).Handle;
+
+        // 设置窗摆在面板右侧，两者并排不遮挡，所以面板保持显示：
+        // 收起面板会让设置窗的滑入动画失去参照，看起来像"凭空冒出来一个窗口"。
+        // 但要取消置顶，否则面板是置顶窗口，会压住设置窗和其他程序。
+        _suppressAutoHide = true;
+        ScreenPlacement.MakeNonTopmost(handle);
+
+        if (app.HasSettingsWindow)
+        {
+            app.ShowSettings();
+            return;
+        }
+
+        app.ShowSettings(() =>
+        {
+            // 设置窗关掉后恢复面板的置顶与自动收起。
+            _suppressAutoHide = false;
+            ScreenPlacement.MakeTopmost(handle);
+        }, handle);
     }
 
     /// <summary>回收站里的卡片只提供"恢复 / 彻底删除"两个动作。</summary>

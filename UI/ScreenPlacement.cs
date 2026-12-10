@@ -18,6 +18,9 @@ internal static class ScreenPlacement
     /// <summary>HWND_NOTOPMOST：取消置顶，但不改变窗口位置。</summary>
     private static readonly IntPtr HwndNotTopmost = new(-2);
 
+    /// <summary>HWND_TOPMOST：重新置顶。</summary>
+    private static readonly IntPtr HwndTopmost = new(-1);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct PixelRect
     {
@@ -149,6 +152,24 @@ internal static class ScreenPlacement
         SetWindowPos(
             hwnd,
             HwndNotTopmost,
+            0,
+            0,
+            0,
+            0,
+            SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder);
+    }
+
+    /// <summary>重新置顶。主面板给设置窗让位后用它恢复置顶。</summary>
+    public static void MakeTopmost(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        SetWindowPos(
+            hwnd,
+            HwndTopmost,
             0,
             0,
             0,
