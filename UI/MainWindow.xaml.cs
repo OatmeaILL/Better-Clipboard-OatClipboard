@@ -739,45 +739,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>后台线程：确认焦点确实回到目标窗口之后再发 Ctrl+V。</summary>
-    private static void PasteInto(IntPtr target, string title)
-    {
-        try
-        {
-            if (!InputSender.Activate(target))
-            {
-                Log.Warn($"自动粘贴跳过，无法激活目标窗口：{title}");
-                return;
-            }
-
-            // 焦点切换需要一点时间，轮询等待而不是盲等。
-            var deadline = Environment.TickCount64 + 500;
-            while (Environment.TickCount64 < deadline)
-            {
-                if (InputSender.IsForeground(target))
-                {
-                    Thread.Sleep(20);
-                    if (InputSender.SendPaste())
-                    {
-                        Log.Info($"已自动粘贴：{title}");
-                    }
-                    else
-                    {
-                        Log.Warn($"自动粘贴失败，按键未发送：{title}");
-                    }
-
-                    return;
-                }
-
-                Thread.Sleep(15);
-            }
-
-            Log.Warn($"自动粘贴跳过，目标窗口未取得焦点：{title}");
-        }
-        catch (Exception ex)
-        {
-            Log.Error("自动粘贴异常", ex);
-        }
-    }
+    private static void PasteInto(IntPtr target, string title) => InputSender.PasteInto(target, title);
 
     private void SuppressAndHide()
     {
@@ -1137,7 +1099,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var window = new GalleryWindow(entry, _store.Settings.PreviewBatchSize)
+        var window = new GalleryWindow(entry, _store.Settings.PreviewBatchSize, _store, _targetWindow)
         {
             WindowStartupLocation = WindowStartupLocation.Manual
         };

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using OatClipboard.Core;
 
 namespace OatClipboard.UI;
 
@@ -88,6 +89,49 @@ internal static class InputSender
         };
 
         return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) == inputs.Length;
+    }
+
+    /// <summary>
+    /// 激活目标窗口并粘贴一次。焦点切换有延迟，轮询等待而不是盲等。
+    /// 主面板和展开文件窗共用这一套，避免两处逻辑各写一份。
+    /// </summary>
+    public static bool PasteInto(IntPtr target, string label)
+    {
+        try
+        {
+            if (!Activate(target))
+            {
+                Log.Warn($"自动粘贴跳过，无法激活目标窗口：{label}");
+                return false;
+            }
+
+            var deadline = Environment.TickCount64 + 500;
+            while (Environment.TickCount64 < deadline)
+            {
+                if (IsForeground(target))
+                {
+                    Thread.Sleep(20);
+                    if (SendPaste())
+                    {
+                        Log.Info($"已自动粘贴：{label}");
+                        return true;
+                    }
+
+                    Log.Warn($"自动粘贴失败，按键未发送：{label}");
+                    return false;
+                }
+
+                Thread.Sleep(15);
+            }
+
+            Log.Warn($"自动粘贴跳过，目标窗口未取得焦点：{label}");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("自动粘贴异常", ex);
+            return false;
+        }
     }
 
     private static Input CreateKey(ushort key, bool keyUp) => new()

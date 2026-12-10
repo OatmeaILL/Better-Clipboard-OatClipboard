@@ -323,6 +323,49 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(IconRequest));
     }
 
+    /// <summary>
+    /// 从这条记录的文件列表里移除若干项，返回剩余数量。
+    /// 只改记录本身，绝不触碰源文件；文件统计退化成未知，由后台检查重新补齐。
+    /// </summary>
+    public int RemoveFiles(IEnumerable<string> paths)
+    {
+        if (Files is not { Count: > 0 } files)
+        {
+            return 0;
+        }
+
+        var remove = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
+        if (files.RemoveAll(remove.Contains) == 0)
+        {
+            return files.Count;
+        }
+
+        // 文件集合变了，所有派生展示字段都要重算。
+        _filesTotal = files.Count;
+        _directoryCount = 0;
+        _missingFiles = 0;
+        _titleResolved = false;
+        _subtitleResolved = false;
+        _tooltipResolved = false;
+        _filesTooltipResolved = false;
+        _previewPathCache = null;
+        _previewPathResolved = false;
+
+        OnPropertyChanged(nameof(Files));
+        OnPropertyChanged(nameof(HasFiles));
+        OnPropertyChanged(nameof(ItemCount));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(KindText));
+        OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(FileStateText));
+        OnPropertyChanged(nameof(TooltipText));
+        OnPropertyChanged(nameof(PreviewPath));
+        OnPropertyChanged(nameof(IconRequest));
+
+        return files.Count;
+    }
+
     /// <summary>让预览路径缓存失效，缩略图被外部删除后不会再继续显示。</summary>
     public void InvalidatePreviewCache()
     {

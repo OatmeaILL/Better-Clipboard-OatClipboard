@@ -305,6 +305,33 @@ public sealed class HistoryStore
         Evict();
     }
 
+    /// <summary>
+    /// 从一条记录里移除选中的文件，返回剩余数量。
+    /// 只改记录，不碰源文件；全部移除后整条记录移入回收站。
+    /// </summary>
+    public int RemoveFiles(ClipboardEntry entry, IReadOnlyCollection<string> paths)
+    {
+        if (!_loaded || !entry.HasFiles || paths.Count == 0)
+        {
+            return entry.ItemCount;
+        }
+
+        var left = entry.RemoveFiles(paths);
+        if (left == 0)
+        {
+            MarkDeleted(entry);
+            Log.Info($"记录中的文件已全部移除，整条移入回收站：{entry.Title}");
+        }
+        else
+        {
+            MarkDirty();
+            EntryStateChanged?.Invoke();
+            Log.Info($"已从记录中移除 {paths.Count} 项，剩余 {left} 项");
+        }
+
+        return left;
+    }
+
     /// <summary>从回收站恢复一条记录。</summary>
     public void Restore(ClipboardEntry entry)
     {

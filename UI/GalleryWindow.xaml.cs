@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -11,19 +12,34 @@ using OatClipboard.Core;
 namespace OatClipboard.UI;
 
 /// <summary>
-/// 带路径条目的缩略图预览：默认只加载前一批，点省略号再加载下一批。
-/// 全程只读源文件，缩略图在后台解码，双击才用系统默认程序打开。
+/// 展开文件：把一条记录里的多个文件摊成网格。
+/// 单击粘贴单个，Ctrl+单击多选，空白处拖动框选；右键可粘贴 / 另存为 / 从记录中移除。
+/// 全程只读源文件，任何操作都不会删除用户的文件。
 /// </summary>
 public partial class GalleryWindow : Window
 {
     private const double SlideInOffset = 36;
     private const int TileImageSide = 160;
+    private const double TileWidth = 104;
+    private const double TileHeight = 124;
+    private const string MoreTileTag = "";
 
     /// <summary>同时最多解码 3 张，避免一批几十张把磁盘打满。</summary>
     private static readonly SemaphoreSlim DecodeGate = new(3, 3);
 
     private readonly ClipboardEntry _entry;
+    private readonly HistoryStore _store;
     private readonly int _batchSize;
+
+    /// <summary>打开面板前所在的窗口，粘贴时把焦点还给它。</summary>
+    private readonly IntPtr _targetWindow;
+
+    /// <summary>路径 → 卡片，框选和批量操作都靠它定位。</summary>
+    private readonly Dictionary<string, Border> _tiles = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>当前选中的文件路径。</summary>
+    private readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
+
     private int _shown;
     private Border? _moreTile;
     private bool _closed;
@@ -31,13 +47,22 @@ public partial class GalleryWindow : Window
     /// <summary>已经在关闭流程中，避免再次 Close 抛"窗口关闭期间无法..."。</summary>
     private bool _closing;
 
-    private readonly DateTime _shownAt = DateTime.UtcNow;
+    /// <summary>弹右键菜单或另存对话框期间窗口会失焦，这时不要顺手关掉自己。</summary>
+    private bool _suppressAutoHide;
 
-    public GalleryWindow(ClipboardEntry entry, int batchSize)
+    private DateTime _shownAt = DateTime.MaxValue;
+
+    // 框选状态
+    private bool _banding;
+    private Point _bandStart;
+
+    public GalleryWindow(ClipboardEntry entry, int batchSize, HistoryStore store, IntPtr targetWindow)
     {
         InitializeComponent();
 
         _entry = entry;
+        _store = store;
+        _targetWindow = targetWindow;
         _batchSize = Math.Clamp(batchSize, 1, 200);
 
         ApplyLanguage();
@@ -59,6 +84,8 @@ public partial class GalleryWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _shownAt = DateTime.UtcNow;
+
         RootShift.X = SlideInOffset;
         Root.Opacity = 0;
 
@@ -113,19 +140,23 @@ public partial class GalleryWindow : Window
             Host.Children.Add(_moreTile);
         }
 
-        StatusText.Text = L10n.F("gallery.status", _shown, files.Count);
+        UpdateStatus();
     }
 
     private Border CreateTile(string path)
     {
         var card = new Border
         {
-            Width = 104,
-            Height = 124,
+            Width = TileWidth,
+            Height = TileHeight,
             Margin = new Thickness(0, 0, 8, 8),
             CornerRadius = new CornerRadius(8),
             Background = (Brush)FindResource("ThumbBgBrush"),
-            ToolTip = path
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            ToolTip = path,
+            Tag = path,
+            Cursor = Cursors.Hand
         };
 
         var grid = new Grid();
@@ -154,14 +185,45 @@ public partial class GalleryWindow : Window
         grid.Children.Add(name);
 
         card.Child = grid;
+
+        // Ctrl+单击：只切换选中，不粘贴。
         card.MouseLeftButtonDown += (_, e) =>
         {
-            if (e.ClickCount == 2)
+            if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
             {
-                OpenPath(path);
+                return;
             }
+
+            ToggleSelect(path);
+            e.Handled = true;
         };
 
+        // 普通单击：粘贴这一个文件。
+        card.MouseLeftButtonUp += (_, e) =>
+        {
+            if (e.Handled || Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || _banding)
+            {
+                return;
+            }
+
+            SelectOnly(path);
+            PasteSelected();
+            e.Handled = true;
+        };
+
+        // 右键：点在未选中的卡片上时，先把选中切到它，再弹菜单。
+        card.MouseRightButtonUp += (_, e) =>
+        {
+            if (!_selected.Contains(path))
+            {
+                SelectOnly(path);
+            }
+
+            ShowCardMenu(card);
+            e.Handled = true;
+        };
+
+        _tiles[path] = card;
         LoadTileImage(image, path);
         return card;
     }
@@ -170,12 +232,13 @@ public partial class GalleryWindow : Window
     {
         var card = new Border
         {
-            Width = 104,
-            Height = 124,
+            Width = TileWidth,
+            Height = TileHeight,
             Margin = new Thickness(0, 0, 8, 8),
             CornerRadius = new CornerRadius(8),
             Background = (Brush)FindResource("ThumbBgBrush"),
             Cursor = Cursors.Hand,
+            Tag = MoreTileTag,
             ToolTip = L10n.F("gallery.moreTip", remaining)
         };
 
@@ -268,10 +331,258 @@ public partial class GalleryWindow : Window
         target.Margin = new Thickness(22, 18, 22, 6);
     }
 
-    private static void OpenPath(string path)
+    // ---------- 选择 ----------
+
+    private void ToggleSelect(string path)
+    {
+        if (!_selected.Remove(path))
+        {
+            _selected.Add(path);
+        }
+
+        RefreshSelectionVisuals();
+    }
+
+    private void SelectOnly(string path)
+    {
+        _selected.Clear();
+        _selected.Add(path);
+        RefreshSelectionVisuals();
+    }
+
+    private void ClearSelection()
+    {
+        if (_selected.Count == 0)
+        {
+            return;
+        }
+
+        _selected.Clear();
+        RefreshSelectionVisuals();
+    }
+
+    private void RefreshSelectionVisuals()
+    {
+        var accent = (Brush)FindResource("AccentBrush");
+        foreach (var (path, card) in _tiles)
+        {
+            card.BorderBrush = _selected.Contains(path) ? accent : Brushes.Transparent;
+        }
+
+        UpdateStatus();
+    }
+
+    /// <summary>按记录里的原始顺序返回选中项，粘贴和另存的顺序才稳定。</summary>
+    private List<string> SelectedPaths()
+    {
+        if (_entry.Files is not { Count: > 0 } files)
+        {
+            return new List<string>();
+        }
+
+        var result = new List<string>(_selected.Count);
+        foreach (var path in files)
+        {
+            if (_selected.Contains(path))
+            {
+                result.Add(path);
+            }
+        }
+
+        return result;
+    }
+
+    private void UpdateStatus()
+    {
+        if (_selected.Count > 0)
+        {
+            StatusText.Text = L10n.F("gallery.selected", _selected.Count);
+            return;
+        }
+
+        StatusText.Text = L10n.F("gallery.status", _shown, _entry.Files?.Count ?? 0);
+    }
+
+    // ---------- 框选 ----------
+
+    /// <summary>点到卡片上就不插手，交给卡片自己的单击/多选逻辑。</summary>
+    private static bool HitsTile(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is Border { Tag: string })
+            {
+                return true;
+            }
+
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return false;
+    }
+
+    private void Host_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (HitsTile(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        _banding = true;
+        _bandStart = e.GetPosition(HostRoot);
+
+        Canvas.SetLeft(Band, _bandStart.X);
+        Canvas.SetTop(Band, _bandStart.Y);
+        Band.Width = 0;
+        Band.Height = 0;
+        Band.Visibility = Visibility.Visible;
+
+        // 不按 Ctrl 时，空白处起手就清掉旧选中。
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            ClearSelection();
+        }
+
+        Scroller.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void Host_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_banding)
+        {
+            return;
+        }
+
+        var current = e.GetPosition(HostRoot);
+        Canvas.SetLeft(Band, Math.Min(_bandStart.X, current.X));
+        Canvas.SetTop(Band, Math.Min(_bandStart.Y, current.Y));
+        Band.Width = Math.Abs(current.X - _bandStart.X);
+        Band.Height = Math.Abs(current.Y - _bandStart.Y);
+    }
+
+    private void Host_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_banding)
+        {
+            return;
+        }
+
+        _banding = false;
+        Scroller.ReleaseMouseCapture();
+        Band.Visibility = Visibility.Collapsed;
+
+        var rect = new Rect(Canvas.GetLeft(Band), Canvas.GetTop(Band), Band.Width, Band.Height);
+
+        // 太小的拖动当作误触，不算框选。
+        if (rect.Width >= 4 || rect.Height >= 4)
+        {
+            SelectInBand(rect);
+        }
+
+        e.Handled = true;
+    }
+
+    private void SelectInBand(Rect rect)
+    {
+        foreach (var (path, card) in _tiles)
+        {
+            Rect bounds;
+            try
+            {
+                bounds = card.TransformToAncestor(HostRoot)
+                    .TransformBounds(new Rect(card.RenderSize));
+            }
+            catch (InvalidOperationException)
+            {
+                continue;
+            }
+
+            if (rect.IntersectsWith(bounds))
+            {
+                _selected.Add(path);
+            }
+        }
+
+        RefreshSelectionVisuals();
+    }
+
+    // ---------- 操作 ----------
+
+    private void ShowCardMenu(Border card)
+    {
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("ContextMenuStyle"),
+            PlacementTarget = card,
+            Placement = PlacementMode.Bottom
+        };
+
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.paste"), PasteSelected));
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.open"), () => OpenPath((string)card.Tag)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.saveAs"), SaveSelected));
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.removeFromRecord"), RemoveSelected));
+
+        // 菜单是独立弹出层，打开期间窗口可能失焦，不能因此把自己关掉。
+        _suppressAutoHide = true;
+        menu.Closed += (_, _) => _suppressAutoHide = false;
+        menu.IsOpen = true;
+    }
+
+    private static MenuItem CreateMenuItem(string header, Action action)
+    {
+        var item = new MenuItem
+        {
+            Header = header,
+            Style = (Style)Application.Current.FindResource("MenuItemStyle")
+        };
+
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    /// <summary>把选中的文件写回剪贴板，并切回原窗口粘贴一次。</summary>
+    private void PasteSelected()
+    {
+        var paths = SelectedPaths();
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        // 文件类写回只认路径，临时构造一条记录即可，不落到历史里。
+        var temp = new ClipboardEntry
+        {
+            Kind = EntryKind.Files,
+            Files = paths
+        };
+
+        if (!ClipboardWriter.Put(temp, out var message))
+        {
+            StatusText.Text = message;
+            return;
+        }
+
+        var target = _targetWindow;
+        var label = paths.Count == 1
+            ? Path.GetFileName(paths[0])
+            : L10n.F("gallery.pasteMany", paths.Count);
+
+        // 先收窗口再粘贴，和主面板单击一致：焦点越早交还，Ctrl+V 越容易落到目标窗口。
+        Close();
+
+        if (InputSender.IsUsableTarget(target))
+        {
+            Task.Run(() => InputSender.PasteInto(target, label));
+        }
+    }
+
+    private void OpenPath(string path)
     {
         if (!File.Exists(path) && !Directory.Exists(path))
         {
+            StatusText.Text = L10n.T("gallery.missing");
             return;
         }
 
@@ -285,6 +596,80 @@ public partial class GalleryWindow : Window
             Log.Error("打开文件失败", ex);
         }
     }
+
+    private async void SaveSelected()
+    {
+        var paths = SelectedPaths();
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        // 文件夹对话框是模态的，会抢焦点；期间不能触发失焦自动关闭。
+        _suppressAutoHide = true;
+        bool picked;
+        var folder = string.Empty;
+        try
+        {
+            picked = SafeFile.TryPickFolder(this, out folder);
+        }
+        finally
+        {
+            _suppressAutoHide = false;
+        }
+
+        if (!picked)
+        {
+            return;
+        }
+
+        StatusText.Text = L10n.F("gallery.saving", paths.Count);
+        var (copied, failed) = await Task.Run(() => SafeFile.CopyFiles(folder, paths));
+
+        if (_closed)
+        {
+            return;
+        }
+
+        StatusText.Text = failed > 0
+            ? L10n.F("gallery.savedPartial", copied, failed)
+            : L10n.F("gallery.saved", copied);
+    }
+
+    /// <summary>把选中的文件从记录里移除。只改记录，绝不删源文件。</summary>
+    private void RemoveSelected()
+    {
+        var paths = SelectedPaths();
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        var left = _store.RemoveFiles(_entry, paths);
+        _selected.Clear();
+
+        if (left == 0)
+        {
+            // 记录里已经没有文件，整条已进回收站，窗口没必要继续开着。
+            Close();
+            return;
+        }
+
+        ReloadTiles();
+        StatusText.Text = L10n.F("gallery.removed", paths.Count);
+    }
+
+    private void ReloadTiles()
+    {
+        Host.Children.Clear();
+        _tiles.Clear();
+        _selected.Clear();
+        _moreTile = null;
+        _shown = 0;
+        LoadNextBatch();
+    }
+
+    // ---------- 窗口 ----------
 
     private void Pin_Click(object sender, RoutedEventArgs e)
     {
@@ -302,10 +687,10 @@ public partial class GalleryWindow : Window
         }
     }
 
-    /// <summary>非置顶时，点击窗口外（窗口失活）自动退场。</summary>
+    /// <summary>非置顶时，点击窗口外（窗口失活）自动退场；有选中时先保留窗口。</summary>
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (Topmost || _closing || _closed)
+        if (Topmost || _closing || _closed || _suppressAutoHide)
         {
             return;
         }
@@ -316,7 +701,18 @@ public partial class GalleryWindow : Window
             return;
         }
 
+        RequestClose();
+    }
+
+    private void RequestClose()
+    {
+        if (_closing)
+        {
+            return;
+        }
+
         _closing = true;
+
         Dispatcher.BeginInvoke(new Action(() =>
         {
             if (IsVisible)
@@ -326,14 +722,34 @@ public partial class GalleryWindow : Window
         }));
     }
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs e) => RequestClose();
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        switch (e.Key)
         {
-            Close();
-            e.Handled = true;
+            case Key.Escape:
+                // 有选中时 Esc 先清选中，再按一次才关窗口。
+                if (_selected.Count > 0)
+                {
+                    ClearSelection();
+                }
+                else
+                {
+                    RequestClose();
+                }
+
+                e.Handled = true;
+                break;
+
+            case Key.Delete:
+                if (_selected.Count > 0)
+                {
+                    RemoveSelected();
+                    e.Handled = true;
+                }
+
+                break;
         }
     }
 }

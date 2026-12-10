@@ -169,41 +169,7 @@
             </Setter>
         </Style>
 
-        <Style x:Key="MenuItemStyle" TargetType="MenuItem">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="MenuItem">
-                        <Border x:Name="Background" CornerRadius="5" Margin="3,1" Padding="10,6" Background="Transparent">
-                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True">
-                                <Setter TargetName="Background" Property="Background" Value="{DynamicResource HoverBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="ContextMenuStyle" TargetType="ContextMenu">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ContextMenu">
-                        <Border Background="{DynamicResource MenuBgBrush}" BorderBrush="{DynamicResource PanelBorderBrush}"
-                                BorderThickness="1" CornerRadius="8" Padding="2">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="3" Direction="270"
-                                                  Opacity="{DynamicResource ShadowOpacity}" />
-                            </Border.Effect>
-                            <ItemsPresenter />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <!-- 菜单样式已移到 App.xaml：设置窗、展开文件窗也要用同一套。 -->
 
         <Style x:Key="DialogButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="28" />

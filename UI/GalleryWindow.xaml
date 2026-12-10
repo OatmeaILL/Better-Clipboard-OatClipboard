@@ -81,9 +81,22 @@
                 </StackPanel>
             </Grid>
 
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                          Padding="14,6,10,6">
-                <WrapPanel x:Name="Host" />
+            <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="14,6,10,6"
+                          PreviewMouseLeftButtonDown="Host_PreviewMouseLeftButtonDown"
+                          PreviewMouseMove="Host_PreviewMouseMove"
+                          PreviewMouseLeftButtonUp="Host_PreviewMouseLeftButtonUp">
+                <Grid x:Name="HostRoot" Background="Transparent">
+                    <WrapPanel x:Name="Host" />
+                    <!-- 框选矩形覆盖层：不吃鼠标事件，只负责画。 -->
+                    <Canvas x:Name="BandLayer" IsHitTestVisible="False">
+                        <Border x:Name="Band" CornerRadius="4"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+                                Visibility="Collapsed" />
+                    </Canvas>
+                </Grid>
             </ScrollViewer>
 
             <TextBlock x:Name="StatusText" Grid.Row="2" Margin="14,0,14,10" FontSize="10.5"
