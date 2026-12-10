@@ -371,6 +371,72 @@
                 </StackPanel>
             </Grid>
         </DataTemplate>
+
+        <!--
+          文本条目占大多数，单独用一个极简模板。
+          共用上面那个大模板时，缩略图那半边即使 Collapsed 也照样会被实例化，
+          切页重建十几个容器要 30-50ms；拆开后文本页能省掉大半元素。
+        -->
+        <DataTemplate x:Key="TextEntryTemplate">
+            <Grid Background="Transparent" ToolTip="{Binding TooltipText}"
+                  PreviewMouseLeftButtonDown="Card_PreviewMouseLeftButtonDown"
+                  MouseMove="Card_MouseMove"
+                  MouseLeftButtonUp="Card_MouseLeftButtonUp"
+                  MouseRightButtonUp="Card_MouseRightButtonUp">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Margin="10,0,4,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Margin="0,2,0,0"
+                               TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="15" MaxHeight="30"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBlock FontSize="9.5" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextTertiaryBrush}">
+                        <Run Text="{Binding KindText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding CreatedUtc, Mode=OneWay, Converter={StaticResource RelativeTimeConverter}}" /><Run Text=" · " /><Run Text="{Binding SizeText, Mode=OneWay}" />
+                    </TextBlock>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Margin="0,5,5,0" VerticalAlignment="Top">
+                    <Button Click="PinButton_Click" ToolTip="{Binding PinTooltip, RelativeSource={RelativeSource AncestorType=Window}}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsTrashView, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <Path Data="{StaticResource GlyphPin}" Width="15" Height="15">
+                            <Path.Style>
+                                <Style TargetType="Path" BasedOn="{StaticResource IconPathStyle}">
+                                    <Setter Property="Stroke" Value="{DynamicResource TextTertiaryBrush}" />
+                                    <Setter Property="Fill" Value="{x:Null}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                            <Setter Property="Stroke" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="Fill" Value="{DynamicResource AccentBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Path.Style>
+                        </Path>
+                    </Button>
+                    <Button Style="{StaticResource IconButtonStyle}" Click="MoreButton_Click" ToolTip="{Binding MoreTooltip, RelativeSource={RelativeSource AncestorType=Window}}">
+                        <Path Data="{StaticResource GlyphMore}" Width="15" Height="15"
+                              Fill="{DynamicResource TextSecondaryBrush}" Stretch="Uniform" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <ui:EntryTemplateSelector x:Key="EntryTemplateSelector"
+                                  TextTemplate="{StaticResource TextEntryTemplate}"
+                                  MediaTemplate="{StaticResource EntryTemplate}" />
     </Window.Resources>
 
     <!--
@@ -499,13 +565,13 @@
             <Grid Grid.Row="2">
                 <ListBox x:Name="EntryList" Margin="12,2,8,0" Background="Transparent" BorderThickness="0"
                          ItemsSource="{Binding Entries}"
-                         ItemTemplate="{StaticResource EntryTemplate}"
+                         ItemTemplateSelector="{StaticResource EntryTemplateSelector}"
                          ItemContainerStyle="{StaticResource EntryItemStyle}"
                          VirtualizingStackPanel.IsVirtualizing="True"
                          VirtualizingStackPanel.VirtualizationMode="Recycling"
                          VirtualizingStackPanel.ScrollUnit="Pixel"
                          VirtualizingStackPanel.CacheLengthUnit="Item"
-                         VirtualizingStackPanel.CacheLength="2,4"
+                         VirtualizingStackPanel.CacheLength="1,2"
                          ScrollViewer.CanContentScroll="True"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"

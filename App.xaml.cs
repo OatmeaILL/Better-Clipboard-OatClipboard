@@ -37,6 +37,9 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // 拖放位图会在临时目录留一份 PNG，启动时清掉一天前的旧文件。
+        CleanDragCache();
+
         // 任何未处理异常都要留下痕迹：托盘程序静默消失最难排查。
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
@@ -100,6 +103,32 @@ public partial class App : Application
     /// 界面异常时记录日志并保持托盘存活，避免因为一条数据渲染失败就让整个程序消失。
     /// 进程级异常无法恢复，只记录。
     /// </summary>
+    /// <summary>拖放位图时会在临时目录留 PNG，只清一天前的，避免无限堆积。</summary>
+    private static void CleanDragCache()
+    {
+        try
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "OatClipboard");
+            if (!Directory.Exists(directory))
+            {
+                return;
+            }
+
+            var cutoff = DateTime.UtcNow.AddDays(-1);
+            foreach (var file in Directory.GetFiles(directory, "*.png"))
+            {
+                if (File.GetLastWriteTimeUtc(file) < cutoff)
+                {
+                    File.Delete(file);
+                }
+            }
+        }
+        catch
+        {
+            // 临时目录清理失败不影响启动。
+        }
+    }
+
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         Log.Error("界面线程未处理异常", e.Exception);
