@@ -636,15 +636,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        var shown = 0;
+        // 视图已经过滤过了，直接取条目数；再跑一遍 FilterEntry 等于把搜索全文扫描做两次。
+        var shown = EntryList.Items.Count;
         var blobBytes = 0L;
         foreach (var entry in _store.Entries)
         {
-            if (FilterEntry(entry))
-            {
-                shown++;
-            }
-
             if (entry.Kind == EntryKind.Image && entry.Blob is not null)
             {
                 blobBytes += entry.Bytes;
@@ -1558,6 +1554,7 @@ public partial class MainWindow : Window
 
         // 先切内容再动指示条：内容重建本身是同步的，指示条动画由合成线程继续跑，
         // 不会出现"指示条先动、内容半秒后才换"的割裂感。
+        var started = Stopwatch.GetTimestamp();
         ApplyFilterChange();
         UpdateTabIndicator(true);
 
@@ -1565,6 +1562,17 @@ public partial class MainWindow : Window
         {
             EntryList.SelectedIndex = 0;
         }
+
+        // 同步刷新只覆盖了过滤本身，真正卡顿通常在容器重建和布局。
+        // 排到 Loaded 优先级再量一次，这个阶段布局已经完成、还没开始画。
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            var ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+            if (ms > 16)
+            {
+                Log.Warn($"切页到布局完成 {ms:0.0} ms（{_kindFilter}，{EntryList.Items.Count} 项）");
+            }
+        }));
     }
 
     private void ApplyFilterChange()
@@ -1590,23 +1598,18 @@ public partial class MainWindow : Window
             Log.Warn($"切换分类耗时 {elapsedMs:0.0} ms（{_kindFilter}，{_store.Entries.Count} 条）");
         }
 
-        FadeListIn();
+        // 视图刷新会让列表容器整体重建，滚动位置可能被夹到一个中间值。
+        // 切页后统一回到顶部，避免"新列表停在旧列表的偏移量上"这种跳变。
+        ResetScrollToTop();
     }
 
-    /// <summary>切换分类后给列表一个很短的淡入，避免内容"啪"一下整屏替换的割裂感。</summary>
-    private void FadeListIn()
+    private void ResetScrollToTop()
     {
-        var fade = new DoubleAnimation(0.55, 1, TimeSpan.FromMilliseconds(110))
+        var viewer = FindListScrollViewer();
+        if (viewer is not null && viewer.VerticalOffset > 0)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        fade.Smooth();
-        fade.Completed += (_, _) =>
-        {
-            EntryList.BeginAnimation(OpacityProperty, null);
-            EntryList.Opacity = 1;
-        };
-        EntryList.BeginAnimation(OpacityProperty, fade);
+            viewer.ScrollToVerticalOffset(0);
+        }
     }
 
     /// <summary>
@@ -1660,7 +1663,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        var animation = new DoubleAnimation(TabIndicatorShift.X, target, TimeSpan.FromMilliseconds(240))
+        // 指示条比列表内容晚一步启动，240ms 的缓动会显得"内容已经换完、指示条还在追"。
+        // 缩短到 130ms，接近系统分段控件的响应速度。
+        var animation = new DoubleAnimation(TabIndicatorShift.X, target, TimeSpan.FromMilliseconds(130))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
