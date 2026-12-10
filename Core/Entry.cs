@@ -3,7 +3,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 public enum EntryKind
 {
@@ -165,12 +165,14 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         switch (Kind)
         {
             case EntryKind.Image:
-                return Width > 0 && Height > 0 ? $"图片 {Width} × {Height}" : "图片";
+                return Width > 0 && Height > 0
+                    ? L10n.F("title.imageDim", Width, Height)
+                    : L10n.T("title.image");
             case EntryKind.Images:
             case EntryKind.Files:
                 if (!HasFiles)
                 {
-                    return Kind == EntryKind.Images ? "图片" : "文件";
+                    return Kind == EntryKind.Images ? L10n.T("title.image") : L10n.T("title.files");
                 }
 
                 var name = Path.GetFileName(Files![0]);
@@ -185,10 +187,10 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
                 }
 
                 return Kind == EntryKind.Images
-                    ? $"{name} 等 {Files.Count} 张图片"
-                    : $"{name} 等 {Files.Count} 项";
+                    ? L10n.F("title.imagesMore", name, Files.Count)
+                    : L10n.F("title.filesMore", name, Files.Count);
             default:
-                return FirstLine(Text) ?? "文本";
+                return FirstLine(Text) ?? L10n.T("title.text");
         }
     }
 
@@ -213,7 +215,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         switch (Kind)
         {
             case EntryKind.Image:
-                return "PNG 图片";
+                return L10n.T("subtitle.png");
             case EntryKind.Images:
             case EntryKind.Files:
                 if (!HasFiles)
@@ -222,7 +224,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
                 }
 
                 var directory = Path.GetDirectoryName(Files![0]) ?? string.Empty;
-                return Files.Count > 1 ? $"{directory} 等 {Files.Count} 项" : directory;
+                return Files.Count > 1 ? L10n.F("subtitle.filesMore", directory, Files.Count) : directory;
             default:
                 return Flatten(Text);
         }
@@ -231,29 +233,29 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     [JsonIgnore]
     public string KindText => Kind switch
     {
-        EntryKind.RichText => "富文本",
-        EntryKind.Image or EntryKind.Images => "图片",
+        EntryKind.RichText => L10n.T("kind.rich"),
+        EntryKind.Image or EntryKind.Images => L10n.T("kind.image"),
         EntryKind.Files => _filesTotal <= 0
-            ? "文件"
+            ? L10n.T("kind.files")
             : AllDirectories
-                ? "文件夹"
+                ? L10n.T("kind.folder")
                 : AllFiles
-                    ? "文件"
-                    : "文件与文件夹",
-        _ => "文本"
+                    ? L10n.T("kind.files")
+                    : L10n.T("kind.filesAndFolders"),
+        _ => L10n.T("kind.text")
     };
 
     [JsonIgnore]
     public string SizeText => Kind switch
     {
         EntryKind.Image => FormatBytes(Bytes),
-        EntryKind.Images => ItemCount == 1 ? "1 张图片" : $"{ItemCount} 张图片",
+        EntryKind.Images => ItemCount == 1 ? L10n.T("size.oneImage") : L10n.F("size.images", ItemCount),
         EntryKind.Files => AllDirectories
-            ? $"{ItemCount} 个文件夹"
+            ? L10n.F("size.folders", ItemCount)
             : AllFiles
-                ? $"{ItemCount} 个文件"
-                : $"{ItemCount} 项",
-        _ => $"{Text?.Length ?? 0} 字符"
+                ? L10n.F("size.files", ItemCount)
+                : L10n.F("size.items", ItemCount),
+        _ => L10n.F("size.chars", Text?.Length ?? 0)
     };
 
     [JsonIgnore]
@@ -379,6 +381,21 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(IconRequest));
     }
 
+    /// <summary>语言切换后清掉缓存的展示文本，并通知界面重新读取。</summary>
+    public void InvalidateLocalizedText()
+    {
+        _titleResolved = false;
+        _subtitleResolved = false;
+        _tooltipResolved = false;
+        _filesTooltipResolved = false;
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(KindText));
+        OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(FileStateText));
+        OnPropertyChanged(nameof(TooltipText));
+    }
+
     [JsonIgnore]
     public string FileStateText
     {
@@ -390,8 +407,8 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
             }
 
             return _missingFiles >= _filesTotal
-                ? "源文件已不存在"
-                : $"{_missingFiles} 项已不存在";
+                ? L10n.T("fileState.missingAll")
+                : L10n.F("fileState.missingSome", _missingFiles);
         }
     }
 
@@ -442,7 +459,8 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
 
         if (Files.Count > shown)
         {
-            builder.Append($"\n…还有 {Files.Count - shown} 项");
+            builder.Append('\n');
+            builder.Append(L10n.F("tooltip.more", Files.Count - shown));
         }
 
         return builder.ToString();

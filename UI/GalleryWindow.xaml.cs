@@ -6,9 +6,9 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
-using MaiCopy.Core;
+using OatClipboard.Core;
 
-namespace MaiCopy.UI;
+namespace OatClipboard.UI;
 
 /// <summary>
 /// 带路径条目的缩略图预览：默认只加载前一批，点省略号再加载下一批。
@@ -35,13 +35,21 @@ public partial class GalleryWindow : Window
         _entry = entry;
         _batchSize = Math.Clamp(batchSize, 1, 200);
 
-        Title = "MaiCopy · " + entry.Title;
+        ApplyLanguage();
         TitleText.Text = entry.Title;
 
         Loaded += OnLoaded;
         Closed += (_, _) => _closed = true;
         UpdatePinVisual();
         LoadNextBatch();
+    }
+
+    /// <summary>按当前语言设置标题栏与两个按钮的提示。</summary>
+    private void ApplyLanguage()
+    {
+        Title = L10n.T("app.title") + " · " + _entry.Title;
+        PinButton.ToolTip = L10n.T("text.pin");
+        CloseButton.ToolTip = L10n.T("text.close");
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -74,7 +82,7 @@ public partial class GalleryWindow : Window
     {
         if (_entry.Files is not { Count: > 0 } files)
         {
-            StatusText.Text = "这条记录没有源文件";
+            StatusText.Text = L10n.T("gallery.noFiles");
             return;
         }
 
@@ -98,7 +106,7 @@ public partial class GalleryWindow : Window
             Host.Children.Add(_moreTile);
         }
 
-        StatusText.Text = $"已显示 {_shown} / {files.Count} 项 · 双击可打开";
+        StatusText.Text = L10n.F("gallery.status", _shown, files.Count);
     }
 
     private Border CreateTile(string path)
@@ -128,7 +136,7 @@ public partial class GalleryWindow : Window
         var exists = File.Exists(path) || Directory.Exists(path);
         var name = new TextBlock
         {
-            Text = exists ? Path.GetFileName(path) : Path.GetFileName(path) + "（已不存在）",
+            Text = exists ? Path.GetFileName(path) : Path.GetFileName(path) + L10n.T("gallery.missing"),
             FontSize = 10,
             Margin = new Thickness(6, 2, 6, 4),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -161,7 +169,7 @@ public partial class GalleryWindow : Window
             CornerRadius = new CornerRadius(8),
             Background = (Brush)FindResource("ThumbBgBrush"),
             Cursor = Cursors.Hand,
-            ToolTip = $"继续加载下一批（还有 {remaining} 项）"
+            ToolTip = L10n.F("gallery.moreTip", remaining)
         };
 
         var stack = new StackPanel
@@ -180,7 +188,7 @@ public partial class GalleryWindow : Window
 
         stack.Children.Add(new TextBlock
         {
-            Text = $"还有 {remaining} 项",
+            Text = L10n.F("gallery.remaining", remaining),
             FontSize = 10,
             Margin = new Thickness(0, 4, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Center,

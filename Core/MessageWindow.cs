@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 /// <summary>
 /// 消息专用窗口：负责监听剪切板变化和接收全局快捷键。
@@ -23,7 +23,7 @@ internal sealed class MessageWindow : IDisposable
 
     public MessageWindow()
     {
-        var parameters = new HwndSourceParameters("MaiCopy.MessageWindow")
+        var parameters = new HwndSourceParameters("OatClipboard.MessageWindow")
         {
             ParentWindow = MessageOnlyParent
         };

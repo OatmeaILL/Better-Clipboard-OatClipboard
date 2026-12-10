@@ -1,4 +1,4 @@
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 public enum HotkeyPreset
 {

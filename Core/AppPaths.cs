@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 /// <summary>
 /// 全部数据都放在程序运行目录下，不写入系统盘，也不依赖 %APPDATA%。

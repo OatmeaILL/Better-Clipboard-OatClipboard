@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using Microsoft.Win32;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 /// <summary>
 /// 本程序唯一允许触碰文件的地方。约束有三条：
@@ -87,8 +87,8 @@ internal static class SafeFile
 
             var dialog = new SaveFileDialog
             {
-                Title = "另存为",
-                Filter = "PNG 图片 (*.png)|*.png",
+                Title = L10n.T("dialog.saveAs"),
+                Filter = L10n.T("dialog.pngFilter"),
                 DefaultExt = ".png",
                 AddExtension = true,
                 OverwritePrompt = true,
@@ -124,7 +124,7 @@ internal static class SafeFile
         folder = string.Empty;
         var dialog = new OpenFolderDialog
         {
-            Title = "选择保存到的文件夹",
+            Title = L10n.T("dialog.pickFolder"),
             Multiselect = false
         };
 

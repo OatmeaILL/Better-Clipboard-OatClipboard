@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 /// <summary>
 /// 轻量操作日志：只记录关键动作与失败原因，便于事后排查。

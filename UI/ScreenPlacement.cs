@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace MaiCopy.UI;
+namespace OatClipboard.UI;
 
 /// <summary>
 /// 面板定位用到的少量 Win32 调用。全部按物理像素计算，

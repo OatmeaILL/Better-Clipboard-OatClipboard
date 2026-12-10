@@ -2,7 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 /// <summary>
 /// 把历史条目写回剪切板。只写剪切板，不模拟按键、不自动粘贴，
@@ -34,7 +34,7 @@ internal static class ClipboardWriter
                 case EntryKind.RichText:
                     if (entry.Text is null)
                     {
-                        message = "文本内容已丢失";
+                        message = L10n.T("clip.textLost");
                         return false;
                     }
 
@@ -52,13 +52,13 @@ internal static class ClipboardWriter
                         }
                     }
 
-                    message = plainOnly ? "已复制纯文本" : "已复制";
+                    message = plainOnly ? L10n.T("clip.copiedPlain") : L10n.T("clip.copied");
                     break;
 
                 case EntryKind.Image:
                     if (entry.BlobFullPath is not { } blob || !File.Exists(blob))
                     {
-                        message = "图片缓存已丢失";
+                        message = L10n.T("clip.imageLost");
                         return false;
                     }
 
@@ -75,19 +75,19 @@ internal static class ClipboardWriter
                     var existing = all.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray();
                     if (existing.Length == 0)
                     {
-                        message = "源文件已不存在，未写入剪切板";
+                        message = L10n.T("clip.filesLost");
                         return false;
                     }
 
                     data.SetData(DataFormats.FileDrop, existing);
                     data.SetData(PreferredDropEffectFormat, new MemoryStream(BitConverter.GetBytes(DropEffectCopy)));
                     message = existing.Length == all.Count
-                        ? $"已复制 {existing.Length} 项"
-                        : $"已复制 {existing.Length} 项，{all.Count - existing.Length} 项已不存在";
+                        ? L10n.F("clip.copiedFiles", existing.Length)
+                        : L10n.F("clip.copiedFilesPartial", existing.Length, all.Count - existing.Length);
                     break;
 
                 default:
-                    message = "不支持的条目类型";
+                    message = L10n.T("clip.unsupported");
                     return false;
             }
 
@@ -98,7 +98,7 @@ internal static class ClipboardWriter
         catch (Exception ex)
         {
             Log.Error("写入剪切板失败", ex);
-            message = "写入剪切板失败：" + ex.Message;
+            message = L10n.T("clip.writeFailed") + ex.Message;
             return false;
         }
     }

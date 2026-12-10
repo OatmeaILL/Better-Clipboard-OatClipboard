@@ -1,18 +1,18 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
-using MaiCopy.Core;
-using MaiCopy.Tray;
-using MaiCopy.UI;
+using OatClipboard.Core;
+using OatClipboard.Tray;
+using OatClipboard.UI;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
 
-namespace MaiCopy;
+namespace OatClipboard;
 
 public partial class App : Application
 {
-    private const string MutexName = "MaiCopy.SingleInstance";
-    private const string ShowEventName = "MaiCopy.ShowPopup";
+    private const string MutexName = "OatClipboard.SingleInstance";
+    private const string ShowEventName = "OatClipboard.ShowPopup";
 
     private Mutex? _mutex;
     private EventWaitHandle? _showEvent;
@@ -53,6 +53,8 @@ public partial class App : Application
         }
 
         _settings = AppSettings.Load();
+        L10n.SetLanguage(_settings.Language);
+        L10n.LanguageChanged += OnLanguageChanged;
         ThemeManager.Initialize(ThemeManager.Parse(_settings.Theme));
 
         _store = new HistoryStore(_settings);
@@ -84,7 +86,7 @@ public partial class App : Application
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         _showListener = Task.Run(ListenForShowRequests);
 
-        Log.Info("MaiCopy 已启动");
+        Log.Info("OatClipboard 已启动");
 
         // 带上 --show 时启动即打开面板，便于自测和做快捷方式。
         if (e.Args.Any(argument => argument.Equals("--show", StringComparison.OrdinalIgnoreCase)))
@@ -105,8 +107,8 @@ public partial class App : Application
         {
             _trayIcon?.ShowBalloonTip(
                 5000,
-                "MaiCopy 遇到问题",
-                "面板发生异常，已记录到 data\\log.txt。",
+                L10n.T("app.errorTitle"),
+                L10n.T("app.errorBody"),
                 Forms.ToolTipIcon.Warning);
         }
         catch
@@ -157,7 +159,7 @@ public partial class App : Application
             _mutex.Dispose();
         }
 
-        Log.Info("MaiCopy 已退出");
+        Log.Info("OatClipboard 已退出");
         base.OnExit(e);
     }
 
@@ -177,8 +179,8 @@ public partial class App : Application
         {
             _trayIcon?.ShowBalloonTip(
                 4000,
-                "MaiCopy",
-                "无法修改开机启动设置。",
+                L10n.T("app.title"),
+                L10n.T("app.startupFailed"),
                 Forms.ToolTipIcon.Warning);
         }
     }
@@ -267,8 +269,8 @@ public partial class App : Application
         _settings.Save();
         _trayIcon?.ShowBalloonTip(
             6000,
-            "Win + V 尚未接管",
-            "需要先在托盘菜单开启「接管 Win + V」，它会禁用系统同名快捷键并重启资源管理器。",
+            L10n.T("app.winvNotTakenTitle"),
+            L10n.T("app.winvNotTakenBody"),
             Forms.ToolTipIcon.Info);
     }
 
@@ -292,11 +294,8 @@ public partial class App : Application
     private void EnableWinVOverride()
     {
         var confirm = Forms.MessageBox.Show(
-            "接管 Win + V 需要做两件事：\n\n" +
-            "1. 写注册表，禁用资源管理器自带的 Win + V（可随时在托盘菜单恢复）；\n" +
-            "2. 重启资源管理器让设置生效。桌面与任务栏会闪一下，已打开的文件夹窗口会关闭。\n\n" +
-            "不会影响任何文件，也不会影响正在运行的其他程序。是否继续？",
-            "接管 Win + V",
+            L10n.T("app.winvConfirmBody"),
+            L10n.T("app.winvConfirmTitle"),
             Forms.MessageBoxButtons.YesNo,
             Forms.MessageBoxIcon.Question,
             Forms.MessageBoxDefaultButton.Button2);
@@ -309,8 +308,8 @@ public partial class App : Application
         if (!ExplorerHotkeys.SetWinVDisabled(true))
         {
             Forms.MessageBox.Show(
-                "写入注册表失败，无法接管 Win + V。已保持系统原行为。",
-                "接管 Win + V",
+                L10n.T("app.winvRegFailed"),
+                L10n.T("app.winvConfirmTitle"),
                 Forms.MessageBoxButtons.OK,
                 Forms.MessageBoxIcon.Warning);
             return;
@@ -324,7 +323,7 @@ public partial class App : Application
             _settings.OverrideWinV = true;
             _settings.Save();
             _trayIcon?.ShowBalloonTip(
-                5000, "已接管 Win + V", "现在按 Win + V 会打开 MaiCopy。", Forms.ToolTipIcon.Info);
+                5000, L10n.T("app.winvTakenTitle"), L10n.T("app.winvTakenBody"), Forms.ToolTipIcon.Info);
             return;
         }
 
@@ -334,8 +333,8 @@ public partial class App : Application
         _settings.OverrideWinV = false;
         _settings.Save();
         Forms.MessageBox.Show(
-            "仍然无法接管 Win + V，可能被其他程序（安全软件、输入法等）占用。已恢复系统原样。",
-            "接管 Win + V",
+            L10n.T("app.winvStillFailed"),
+            L10n.T("app.winvConfirmTitle"),
             Forms.MessageBoxButtons.OK,
             Forms.MessageBoxIcon.Warning);
     }
@@ -348,14 +347,13 @@ public partial class App : Application
 
         if (!ExplorerHotkeys.IsWinVDisabled())
         {
-            _trayIcon?.ShowBalloonTip(4000, "Win + V", "已停止接管，系统剪贴板恢复。", Forms.ToolTipIcon.Info);
+            _trayIcon?.ShowBalloonTip(4000, L10n.T("app.winvStoppedTitle"), L10n.T("app.winvStoppedBody"), Forms.ToolTipIcon.Info);
             return;
         }
 
         var confirm = Forms.MessageBox.Show(
-            "恢复系统 Win + V 需要重启一次资源管理器（桌面会闪一下，文件夹窗口会关闭）。是否现在恢复？\n\n" +
-            "选择“否”也可以：本程序不再拦截，但要等下次重启电脑后系统 Win + V 才会完全恢复。",
-            "停止接管 Win + V",
+            L10n.T("app.restoreBody"),
+            L10n.T("app.restoreTitle"),
             Forms.MessageBoxButtons.YesNo,
             Forms.MessageBoxIcon.Question,
             Forms.MessageBoxDefaultButton.Button1);
@@ -367,7 +365,7 @@ public partial class App : Application
 
         ExplorerHotkeys.SetWinVDisabled(false);
         ExplorerHotkeys.RestartExplorer();
-        _trayIcon?.ShowBalloonTip(4000, "Win + V", "已恢复系统剪贴板快捷键。", Forms.ToolTipIcon.Info);
+        _trayIcon?.ShowBalloonTip(4000, L10n.T("app.winvStoppedTitle"), L10n.T("app.restoredBody"), Forms.ToolTipIcon.Info);
     }
 
     /// <summary>数据目录不可写时必须让用户知道，否则历史会在无声无息中丢失。</summary>
@@ -385,8 +383,8 @@ public partial class App : Application
             Log.Error("数据目录不可写", ex);
             _trayIcon?.ShowBalloonTip(
                 10000,
-                "历史无法保存",
-                $"无法写入 {AppPaths.DataDir}，请把程序放到有写权限的目录。",
+                L10n.T("app.storageTitle"),
+                L10n.F("app.storageBody", AppPaths.DataDir),
                 Forms.ToolTipIcon.Warning);
         }
     }
@@ -447,8 +445,8 @@ public partial class App : Application
             {
                 _trayIcon?.ShowBalloonTip(
                     4000,
-                    "快捷键被占用",
-                    $"已自动改用 {candidate.ToDisplay()}",
+                    L10n.T("app.hotkeyBusyTitle"),
+                    L10n.F("app.hotkeyBusyBody", candidate.ToDisplay()),
                     Forms.ToolTipIcon.Info);
             }
 
@@ -457,8 +455,8 @@ public partial class App : Application
 
         _trayIcon?.ShowBalloonTip(
             6000,
-            "快捷键不可用",
-            "所有候选快捷键都被其他程序占用，可从托盘菜单查看。",
+            L10n.T("app.hotkeyNoneTitle"),
+            L10n.T("app.hotkeyNoneBody"),
             Forms.ToolTipIcon.Warning);
     }
 
@@ -473,55 +471,13 @@ public partial class App : Application
     {
         _trayIconImage = TrayIconFactory.Create();
 
-        var openItem = new Forms.ToolStripMenuItem("打开面板");
-        openItem.Click += (_, _) => ShowPopup();
-
-        // 快捷键、主题、开机启动、接管 Win+V 全部搬进设置窗口，托盘只留入口。
-        var settingsItem = new Forms.ToolStripMenuItem("设置…");
-        settingsItem.Click += (_, _) => Dispatcher.BeginInvoke(() => ShowSettings());
-
-        var clearItem = new Forms.ToolStripMenuItem("清空未置顶的历史…");
-        clearItem.Click += (_, _) => Dispatcher.BeginInvoke(() => EnsureWindow().RequestClear());
-
-        var exitItem = new Forms.ToolStripMenuItem("退出");
-        exitItem.Click += (_, _) =>
-        {
-            // 接管 Win+V 时，注册表会一直禁用系统快捷键。
-            // 退出后程序不在，Win+V 就没有响应了，这里必须提醒，避免用户以为键盘坏了。
-            if (_settings.OverrideWinV)
-            {
-                var result = Forms.MessageBox.Show(
-                    "退出后 MaiCopy 不再运行，Win + V 将没有响应（系统自带剪贴板快捷键处于让位状态）。\n\n" +
-                    "如果只是暂时不用，建议保持后台运行。确定要退出吗？",
-                    "退出 MaiCopy",
-                    Forms.MessageBoxButtons.YesNo,
-                    Forms.MessageBoxIcon.Question,
-                    Forms.MessageBoxDefaultButton.Button2);
-
-                if (result != Forms.DialogResult.Yes)
-                {
-                    return;
-                }
-            }
-
-            Shutdown();
-        };
-
         _trayMenu = new Forms.ContextMenuStrip();
-        _trayMenu.Items.AddRange(new Forms.ToolStripItem[]
-        {
-            openItem,
-            settingsItem,
-            new Forms.ToolStripSeparator(),
-            clearItem,
-            new Forms.ToolStripSeparator(),
-            exitItem
-        });
+        BuildTrayMenu();
 
         _trayIcon = new Forms.NotifyIcon
         {
             Icon = _trayIconImage,
-            Text = "MaiCopy · 左键打开面板，右键菜单",
+            Text = L10n.T("tray.tooltip"),
             ContextMenuStrip = _trayMenu,
             Visible = true
         };
@@ -542,6 +498,80 @@ public partial class App : Application
             _lastTrayClick = now;
             ShowPopup();
         };
+    }
+
+    /// <summary>托盘菜单项都是静态文本，切换语言后整体重建一遍。</summary>
+    private void BuildTrayMenu()
+    {
+        if (_trayMenu is null)
+        {
+            return;
+        }
+
+        _trayMenu.Items.Clear();
+
+        var openItem = new Forms.ToolStripMenuItem(L10n.T("tray.open"));
+        openItem.Click += (_, _) => ShowPopup();
+
+        // 快捷键、主题、开机启动、接管 Win+V 全部搬进设置窗口，托盘只留入口。
+        var settingsItem = new Forms.ToolStripMenuItem(L10n.T("tray.settings"));
+        settingsItem.Click += (_, _) => Dispatcher.BeginInvoke(() => ShowSettings());
+
+        var clearItem = new Forms.ToolStripMenuItem(L10n.T("tray.clear"));
+        clearItem.Click += (_, _) => Dispatcher.BeginInvoke(() => EnsureWindow().RequestClear());
+
+        var exitItem = new Forms.ToolStripMenuItem(L10n.T("tray.exit"));
+        exitItem.Click += (_, _) =>
+        {
+            // 接管 Win+V 时，注册表会一直禁用系统快捷键。
+            // 退出后程序不在，Win+V 就没有响应了，这里必须提醒，避免用户以为键盘坏了。
+            if (_settings.OverrideWinV)
+            {
+                var result = Forms.MessageBox.Show(
+                    L10n.T("app.exitBody"),
+                    L10n.T("app.exitTitle"),
+                    Forms.MessageBoxButtons.YesNo,
+                    Forms.MessageBoxIcon.Question,
+                    Forms.MessageBoxDefaultButton.Button2);
+
+                if (result != Forms.DialogResult.Yes)
+                {
+                    return;
+                }
+            }
+
+            Shutdown();
+        };
+
+        _trayMenu.Items.AddRange(new Forms.ToolStripItem[]
+        {
+            openItem,
+            settingsItem,
+            new Forms.ToolStripSeparator(),
+            clearItem,
+            new Forms.ToolStripSeparator(),
+            exitItem
+        });
+    }
+
+    /// <summary>语言变化后重建托盘菜单，并让主面板刷新文案。</summary>
+    private void OnLanguageChanged()
+    {
+        BuildTrayMenu();
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Text = L10n.T("tray.tooltip");
+        }
+
+        _window?.RefreshLanguage();
+    }
+
+    /// <summary>由设置窗口调用：切换界面语言并落盘。</summary>
+    public void SetLanguage(string language)
+    {
+        _settings.Language = language;
+        _settings.Save();
+        L10n.SetLanguage(language);
     }
 
     private void SignalExistingInstance()

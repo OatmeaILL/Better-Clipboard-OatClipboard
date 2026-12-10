@@ -11,6 +11,11 @@ log.txt.*
 # Screenshots / temp
 .screenshots/
 *.tmp
+.shell-tmp*/
+design/.shell-tmp*/
+
+# Local project data (workspace memory, skills) — not part of the code
+.workbuddy/
 
 # Visual Studio / Rider
 .vs/

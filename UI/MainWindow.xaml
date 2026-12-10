@@ -1,9 +1,9 @@
-<Window x:Class="MaiCopy.UI.MainWindow"
+<Window x:Class="OatClipboard.UI.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:core="clr-namespace:MaiCopy.Core"
-        xmlns:ui="clr-namespace:MaiCopy.UI"
-        Title="MaiCopy"
+        xmlns:core="clr-namespace:OatClipboard.Core"
+        xmlns:ui="clr-namespace:OatClipboard.UI"
+        Title="OatClipboard"
         Width="372"
         Height="560"
         WindowStyle="None"
@@ -345,7 +345,7 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Margin="0,5,5,0" VerticalAlignment="Top">
-                    <Button Click="PinButton_Click" ToolTip="置顶 / 取消置顶">
+                    <Button Click="PinButton_Click" ToolTip="{Binding PinTooltip, RelativeSource={RelativeSource AncestorType=Window}}">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
                                 <Style.Triggers>
@@ -387,7 +387,7 @@
                             </Path>
                         </Grid>
                     </Button>
-                    <Button Style="{StaticResource IconButtonStyle}" Click="MoreButton_Click" ToolTip="更多操作">
+                    <Button Style="{StaticResource IconButtonStyle}" Click="MoreButton_Click" ToolTip="{Binding MoreTooltip, RelativeSource={RelativeSource AncestorType=Window}}">
                         <Path Data="{StaticResource GlyphMore}"
                               Width="15" Height="15" Fill="{DynamicResource TextSecondaryBrush}" Stretch="Uniform" />
                     </Button>
@@ -463,15 +463,15 @@
                 </Border>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button Style="{StaticResource IconButtonStyle}" Click="Settings_Click" ToolTip="设置">
+                    <Button x:Name="SettingsButton" Style="{StaticResource IconButtonStyle}" Click="Settings_Click" ToolTip="设置">
                         <Path Data="M 4,7 L 10.4,7 M 13.6,7 L 20,7 M 10.4,7 A 1.6,1.6 0 1 0 13.6,7 A 1.6,1.6 0 1 0 10.4,7 M 4,12 L 6.4,12 M 9.6,12 L 20,12 M 6.4,12 A 1.6,1.6 0 1 0 9.6,12 A 1.6,1.6 0 1 0 6.4,12 M 4,17 L 14.4,17 M 17.6,17 L 20,17 M 14.4,17 A 1.6,1.6 0 1 0 17.6,17 A 1.6,1.6 0 1 0 14.4,17"
                               Style="{StaticResource IconPathStyle}" Width="15" Height="15" />
                     </Button>
-                    <Button Style="{StaticResource IconButtonStyle}" Click="ClearAll_Click" ToolTip="清空未置顶的历史">
+                    <Button x:Name="ClearAllButton" Style="{StaticResource IconButtonStyle}" Click="ClearAll_Click" ToolTip="清空未置顶的历史">
                         <Path Data="M 20.5,3 L 12.5,11 M 12.5,11 L 15.5,13.5 M 15.5,13.5 A 10,10 0 0 0 2,17.5 M 2,17.5 L 12.5,11 M 10.5,13 L 5.5,17.5 M 12.5,14 L 9.5,18.5 M 14,14.5 L 13,17"
                               Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
                     </Button>
-                    <Button Style="{StaticResource IconButtonStyle}" Click="Close_Click" ToolTip="关闭 (Esc)">
+                    <Button x:Name="CloseButton" Style="{StaticResource IconButtonStyle}" Click="Close_Click" ToolTip="关闭 (Esc)">
                         <Path Data="M 5,5 L 19,19 M 19,5 L 5,19"
                               Style="{StaticResource IconPathStyle}" Width="14" Height="14" />
                     </Button>
@@ -481,34 +481,34 @@
             <!-- 类型筛选：左侧分类，最右侧是回收站 -->
             <Grid x:Name="TabHost" Grid.Row="1" Margin="8,0,6,4">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                <RadioButton Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="all"
+                <RadioButton x:Name="TabAll" Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="all"
                              IsChecked="True" Checked="FilterTab_Checked" ToolTip="全部">
                     <Path Data="M 4,4 L 11,4 L 11,11 L 4,11 Z M 13,4 L 20,4 L 20,11 L 13,11 Z M 4,13 L 11,13 L 11,20 L 4,20 Z M 13,13 L 20,13 L 20,20 L 13,20 Z"
                           Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
                 </RadioButton>
-                <RadioButton Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="text"
+                <RadioButton x:Name="TabText" Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="text"
                              Checked="FilterTab_Checked" ToolTip="文本">
                     <Path Data="M 5,6 L 19,6 M 12,6 L 12,19"
                           Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
                 </RadioButton>
-                <RadioButton Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="image"
+                <RadioButton x:Name="TabImage" Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="image"
                              Checked="FilterTab_Checked" ToolTip="图片">
                     <Path Data="M 4,6 A 2,2 0 0 1 6,4 L 18,4 A 2,2 0 0 1 20,6 L 20,18 A 2,2 0 0 1 18,20 L 6,20 A 2,2 0 0 1 4,18 Z M 4,16 L 9,11 L 13,15 M 13,15 L 16,12 L 20,16 M 16.5,8 A 1.5,1.5 0 1 1 13.5,8 A 1.5,1.5 0 1 1 16.5,8"
                           Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
                 </RadioButton>
-                <RadioButton Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="files"
+                <RadioButton x:Name="TabFiles" Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="files"
                              Checked="FilterTab_Checked" ToolTip="文件">
                     <Path Data="M 3,7 A 2,2 0 0 1 5,5 L 9,5 L 11,7.5 L 19,7.5 A 2,2 0 0 1 21,9.5 L 21,17 A 2,2 0 0 1 19,19 L 5,19 A 2,2 0 0 1 3,17 Z"
                           Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
                 </RadioButton>
-                <RadioButton Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="pinned"
+                <RadioButton x:Name="TabPinned" Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="pinned"
                              Checked="FilterTab_Checked" ToolTip="已置顶">
                     <Path Data="M 12,3.6 L 14.5,8.9 L 20.3,9.6 L 16,13.6 L 17.2,19.4 L 12,16.5 L 6.8,19.4 L 8,13.6 L 3.7,9.6 L 9.5,8.9 Z"
                           Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
                 </RadioButton>
                 </StackPanel>
 
-                <RadioButton Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="trash"
+                <RadioButton x:Name="TabTrash" Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="trash"
                              HorizontalAlignment="Right" Checked="FilterTab_Checked" ToolTip="回收站">
                     <Path Data="M 4,7 L 20,7 M 9,7 L 9,4.5 L 15,4.5 L 15,7 M 6.5,7 L 7.4,19.5 L 16.6,19.5 L 17.5,7 M 10,10.5 L 10,16.5 M 14,10.5 L 14,16.5"
                           Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
@@ -572,7 +572,7 @@
                                    FontSize="11" Margin="0,8,0,14" TextWrapping="Wrap" LineHeight="16"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="取消" Margin="0,0,8,0" Click="CancelClear_Click"
+                            <Button x:Name="ConfirmCancel" Content="取消" Margin="0,0,8,0" Click="CancelClear_Click"
                                     Style="{StaticResource DialogButtonStyle}"
                                     Background="Transparent" BorderBrush="{DynamicResource DividerBrush}"
                                     Foreground="{DynamicResource TextPrimaryBrush}" />

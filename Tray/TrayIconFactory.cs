@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Drawing = System.Drawing;
 using Drawing2D = System.Drawing.Drawing2D;
 
-namespace MaiCopy.Tray;
+namespace OatClipboard.Tray;
 
 /// <summary>托盘图标用代码绘制，不依赖外部资源文件。</summary>
 internal static class TrayIconFactory

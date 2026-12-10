@@ -1,0 +1,149 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 430px; height: 820px; }
+  body {
+    font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #1A1A1A;
+    background: transparent;
+  }
+  .window {
+    position: absolute; inset: 0;
+    background: #F5F5F5;
+    border: 1px solid rgba(0,0,0,0.1);
+    display: flex; flex-direction: column;
+  }
+  .titlebar { height: 38px; display: flex; align-items: center; padding: 0 6px 0 14px; flex: none; }
+  .titlebar .title { font-size: 12.5px; font-weight: 600; }
+  .close {
+    margin-left: auto; width: 26px; height: 26px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; color: #5F5F5F;
+  }
+  .content { flex: 1; padding: 8px 14px 18px 18px; }
+  .sec-title { font-size: 12.5px; font-weight: 600; }
+  .sec-hint { font-size: 10.5px; color: #8A8A8A; margin: 2px 0 8px; line-height: 1.45; }
+  .segments { display: flex; flex-wrap: wrap; margin-bottom: 10px; }
+  .seg {
+    height: 28px; min-width: 62px; padding: 0 12px; margin: 0 6px 6px 0;
+    border: 1px solid rgba(0,0,0,0.08); border-radius: 6px;
+    font-size: 12px; display: flex; align-items: center; justify-content: center;
+  }
+  .seg.on { background: rgba(0,103,192,0.1); border-color: #0067C0; }
+  .divider { height: 1px; background: rgba(0,0,0,0.08); margin: 4px 0 14px; }
+  .switch-row { display: flex; align-items: center; margin-bottom: 14px; }
+  .switch-row .txt { flex: 1; padding-right: 12px; }
+  .switch-row .hint { font-size: 10.5px; color: #8A8A8A; margin-top: 2px; line-height: 1.45; }
+  .switch { width: 40px; height: 20px; border-radius: 10px; background: rgba(0,0,0,0.08); position: relative; flex: none; }
+  .switch.on { background: #0067C0; }
+  .knob { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 7px; background: #fff; }
+  .switch.on .knob { left: auto; right: 3px; }
+  .row { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+  .row .label { font-size: 12px; }
+  .input {
+    width: 64px; height: 28px; border: 1px solid rgba(0,0,0,0.08); border-radius: 6px;
+    background: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px;
+  }
+  .unit { font-size: 12px; margin: 0 4px 0 6px; }
+  .muted { font-size: 10.5px; color: #8A8A8A; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; justify-items: start; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+  <div class="window">
+    <div class="titlebar">
+      <div class="title">设置</div>
+      <div class="close">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#5F5F5F" stroke-width="1.5" stroke-linecap="round">
+          <path d="M6 6 L18 18 M18 6 L6 18"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="content">
+      <div class="sec-title">语言</div>
+      <div class="sec-hint">界面语言，立即生效。</div>
+      <div class="segments">
+        <div class="seg on">中文</div>
+        <div class="seg">English</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="sec-title">主题</div>
+      <div class="sec-hint">跟随系统，或强制使用浅色、深色。</div>
+      <div class="segments">
+        <div class="seg on">跟随系统</div>
+        <div class="seg">浅色</div>
+        <div class="seg">深色</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="sec-title">快捷键</div>
+      <div class="sec-hint">打开面板的全局热键。被其他程序占用时会自动换用下一个。</div>
+      <div class="grid2">
+        <div class="seg on">Alt + V</div>
+        <div class="seg">Ctrl + Shift + V</div>
+        <div class="seg">Ctrl + Alt + V</div>
+        <div class="seg">Win + Shift + V</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="switch-row">
+        <div class="txt">
+          <div class="sec-title">开机启动</div>
+          <div class="hint">登录 Windows 后自动在后台运行。</div>
+        </div>
+        <div class="switch"><div class="knob"></div></div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="switch-row">
+        <div class="txt">
+          <div class="sec-title">接管 Win + V</div>
+          <div class="hint">让系统自带的剪贴板快捷键让位，改为打开 OatClipboard。切换时需要重启一次资源管理器。</div>
+        </div>
+        <div class="switch on"><div class="knob"></div></div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="sec-title">缩略图预览每批数量</div>
+      <div class="sec-hint">预览窗口先加载这么多个，点省略号再加载下一批。</div>
+      <div class="segments">
+        <div class="seg">5</div>
+        <div class="seg on">10</div>
+        <div class="seg">20</div>
+        <div class="seg">50</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="sec-title">历史清理</div>
+      <div class="sec-hint">超过保留天数的未置顶条目会自动移入回收站；回收站里超过保留天数的条目会被彻底删除。置顶条目不受影响。</div>
+      <div class="row">
+        <div class="label">保留</div>
+        <div class="input">0</div>
+        <div class="unit">天</div>
+        <div class="muted">0 表示不按时间清理</div>
+      </div>
+      <div class="row">
+        <div class="label">回收站保留</div>
+        <div class="input">0</div>
+        <div class="unit">天</div>
+        <div class="muted">0 表示不自动彻底删除</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="switch-row" style="margin-bottom:0">
+        <div class="txt">
+          <div class="sec-title">启动时清空历史</div>
+          <div class="hint">每次启动把未置顶的条目移入回收站，仍可在回收站恢复。</div>
+        </div>
+        <div class="switch"><div class="knob"></div></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -3,8 +3,9 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using OatClipboard.Core;
 
-namespace MaiCopy.UI;
+namespace OatClipboard.UI;
 
 public partial class TextWindow : Window
 {
@@ -19,13 +20,13 @@ public partial class TextWindow : Window
     private const int WrapLimit = 60000;
 
     private double _fontSize = 12.5;
+    private string _shortTitle = string.Empty;
 
     public TextWindow(string title, string text)
     {
         InitializeComponent();
 
-        var shortTitle = title.Length > 60 ? title[..60] + "…" : title;
-        Title = "MaiCopy · " + shortTitle;
+        _shortTitle = title.Length > 60 ? title[..60] + "…" : title;
         TitleText.Text = title;
         TextView.Text = text;
 
@@ -33,12 +34,21 @@ public partial class TextWindow : Window
         {
             TextView.TextWrapping = TextWrapping.NoWrap;
             TextView.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
-            ViewerHint.Text = "文本较长，已关闭自动换行以保证打开速度；复制、框选不受影响。";
+            ViewerHint.Text = L10n.T("text.wrapHint");
             ViewerHint.Visibility = Visibility.Visible;
         }
 
+        ApplyLanguage();
         Loaded += OnLoaded;
         UpdatePinVisual();
+    }
+
+    /// <summary>按当前语言设置标题栏与两个按钮的提示。</summary>
+    private void ApplyLanguage()
+    {
+        Title = L10n.T("app.title") + " · " + _shortTitle;
+        PinButton.ToolTip = L10n.T("text.pin");
+        CloseButton.ToolTip = L10n.T("text.close");
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

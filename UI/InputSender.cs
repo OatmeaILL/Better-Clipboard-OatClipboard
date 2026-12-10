@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace MaiCopy.UI;
+namespace OatClipboard.UI;
 
 /// <summary>
 /// 负责把焦点交还打开面板前的窗口，并发送一次 Ctrl+V。

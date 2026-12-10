@@ -2,12 +2,15 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 public sealed class AppSettings
 {
     /// <summary>system / light / dark。</summary>
     public string Theme { get; set; } = "system";
+
+    /// <summary>界面语言：zh / en。切换后即时生效，下次启动沿用。</summary>
+    public string Language { get; set; } = L10n.Zh;
 
     public string Hotkey { get; set; } = HotkeyPreset.AltV.ToId();
 
@@ -78,6 +81,11 @@ public sealed class AppSettings
 
     private void Normalize()
     {
+        if (Language != L10n.En)
+        {
+            Language = L10n.Zh;
+        }
+
         if (MaxEntries < 10)
         {
             MaxEntries = 10;

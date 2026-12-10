@@ -4,7 +4,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 internal sealed class CaptureDraft
 {

@@ -1,7 +1,7 @@
 using System.IO;
 using System.Windows;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 /// <summary>
 /// 把一次剪切板变化变成一条历史。文本与文件同步入库；

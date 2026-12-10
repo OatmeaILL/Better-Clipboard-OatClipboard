@@ -1,0 +1,149 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 430px; height: 820px; }
+  body {
+    font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #FFFFFF;
+    background: transparent;
+  }
+  .window {
+    position: absolute; inset: 0;
+    background: #1E1E1E;
+    border: 1px solid rgba(255,255,255,0.15);
+    display: flex; flex-direction: column;
+  }
+  .titlebar { height: 38px; display: flex; align-items: center; padding: 0 6px 0 14px; flex: none; }
+  .titlebar .title { font-size: 12.5px; font-weight: 600; }
+  .close {
+    margin-left: auto; width: 26px; height: 26px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; color: #B4B4B4;
+  }
+  .content { flex: 1; padding: 8px 14px 18px 18px; }
+  .sec-title { font-size: 12.5px; font-weight: 600; }
+  .sec-hint { font-size: 10.5px; color: #8A8A8A; margin: 2px 0 8px; line-height: 1.45; }
+  .segments { display: flex; flex-wrap: wrap; margin-bottom: 10px; }
+  .seg {
+    height: 28px; min-width: 62px; padding: 0 12px; margin: 0 6px 6px 0;
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 6px;
+    font-size: 12px; display: flex; align-items: center; justify-content: center; color: #FFFFFF;
+  }
+  .seg.on { background: rgba(96,205,255,0.13); border-color: #60CDFF; }
+  .divider { height: 1px; background: rgba(255,255,255,0.12); margin: 4px 0 14px; }
+  .switch-row { display: flex; align-items: center; margin-bottom: 14px; }
+  .switch-row .txt { flex: 1; padding-right: 12px; }
+  .switch-row .hint { font-size: 10.5px; color: #8A8A8A; margin-top: 2px; line-height: 1.45; }
+  .switch { width: 40px; height: 20px; border-radius: 10px; background: rgba(255,255,255,0.12); position: relative; flex: none; }
+  .switch.on { background: #60CDFF; }
+  .knob { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 7px; background: #fff; }
+  .switch.on .knob { left: auto; right: 3px; }
+  .row { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+  .row .label { font-size: 12px; }
+  .input {
+    width: 64px; height: 28px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px;
+    background: #2A2A2A; display: flex; align-items: center; justify-content: center; font-size: 12px;
+  }
+  .unit { font-size: 12px; margin: 0 4px 0 6px; }
+  .muted { font-size: 10.5px; color: #8A8A8A; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; justify-items: start; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+  <div class="window">
+    <div class="titlebar">
+      <div class="title">Settings</div>
+      <div class="close">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#B4B4B4" stroke-width="1.5" stroke-linecap="round">
+          <path d="M6 6 L18 18 M18 6 L6 18"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="content">
+      <div class="sec-title">Language</div>
+      <div class="sec-hint">Interface language. Applies immediately.</div>
+      <div class="segments">
+        <div class="seg">中文</div>
+        <div class="seg on">English</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="sec-title">Theme</div>
+      <div class="sec-hint">Follow the system, or force light or dark.</div>
+      <div class="segments">
+        <div class="seg on">System</div>
+        <div class="seg">Light</div>
+        <div class="seg">Dark</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="sec-title">Shortcut</div>
+      <div class="sec-hint">Global hotkey to open the panel. Falls back to the next one if it is taken.</div>
+      <div class="grid2">
+        <div class="seg on">Alt + V</div>
+        <div class="seg">Ctrl + Shift + V</div>
+        <div class="seg">Ctrl + Alt + V</div>
+        <div class="seg">Win + Shift + V</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="switch-row">
+        <div class="txt">
+          <div class="sec-title">Start with Windows</div>
+          <div class="hint">Run in the background after you sign in.</div>
+        </div>
+        <div class="switch"><div class="knob"></div></div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="switch-row">
+        <div class="txt">
+          <div class="sec-title">Take over Win + V</div>
+          <div class="hint">Free the built-in shortcut so Win + V opens OatClipboard instead. Toggling restarts Explorer once.</div>
+        </div>
+        <div class="switch on"><div class="knob"></div></div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="sec-title">Thumbnails per batch</div>
+      <div class="sec-hint">The preview loads this many first; click the ellipsis for the next batch.</div>
+      <div class="segments">
+        <div class="seg">5</div>
+        <div class="seg on">10</div>
+        <div class="seg">20</div>
+        <div class="seg">50</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="sec-title">History cleanup</div>
+      <div class="sec-hint">Unpinned entries older than the limit move to Trash; Trash entries older than the limit are deleted for good. Pinned entries are never touched.</div>
+      <div class="row">
+        <div class="label">Keep</div>
+        <div class="input">0</div>
+        <div class="unit">days</div>
+        <div class="muted">0 = never clean by age</div>
+      </div>
+      <div class="row">
+        <div class="label">Trash keep</div>
+        <div class="input">0</div>
+        <div class="unit">days</div>
+        <div class="muted">0 = never auto-delete</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="switch-row" style="margin-bottom:0">
+        <div class="txt">
+          <div class="sec-title">Clear history on startup</div>
+          <div class="hint">On every launch, move unpinned entries to Trash. They stay restorable.</div>
+        </div>
+        <div class="switch"><div class="knob"></div></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

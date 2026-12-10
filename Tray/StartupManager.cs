@@ -1,17 +1,17 @@
 using System.IO;
 using Microsoft.Win32;
-using MaiCopy.Core;
+using OatClipboard.Core;
 
-namespace MaiCopy.Tray;
+namespace OatClipboard.Tray;
 
 /// <summary>
 /// 开机启动只写当前用户的 Run 键，不碰系统级配置。
-/// 只有确认当前进程就是 MaiCopy.exe 时才允许开启，避免把 dotnet 宿主路径写进启动项。
+/// 只有确认当前进程就是 OatClipboard.exe 时才允许开启，避免把 dotnet 宿主路径写进启动项。
 /// </summary>
 internal static class StartupManager
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ValueName = "MaiCopy";
+    private const string ValueName = "OatClipboard";
 
     private static string? ExecutablePath
     {
@@ -19,7 +19,7 @@ internal static class StartupManager
         {
             var path = Environment.ProcessPath;
             if (string.IsNullOrEmpty(path) ||
-                !Path.GetFileName(path).Equals("MaiCopy.exe", StringComparison.OrdinalIgnoreCase))
+                !Path.GetFileName(path).Equals("OatClipboard.exe", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }
@@ -55,7 +55,7 @@ internal static class StartupManager
         var executable = ExecutablePath;
         if (executable is null)
         {
-            Log.Warn("当前不是以 MaiCopy.exe 方式运行，拒绝修改开机启动");
+            Log.Warn("当前不是以 OatClipboard.exe 方式运行，拒绝修改开机启动");
             return false;
         }
 

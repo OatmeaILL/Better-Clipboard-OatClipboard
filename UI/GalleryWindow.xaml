@@ -1,8 +1,8 @@
-<Window x:Class="MaiCopy.UI.GalleryWindow"
+<Window x:Class="OatClipboard.UI.GalleryWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="MaiCopy 缩略图预览"
+        Title="OatClipboard 缩略图预览"
         Width="470" Height="560"
         MinWidth="330" MinHeight="240"
         WindowStyle="None"
@@ -70,7 +70,7 @@
                               Stroke="{DynamicResource TextSecondaryBrush}" Fill="{x:Null}" />
                     </Button>
 
-                    <Button Style="{StaticResource TitleIconButton}" Click="Close_Click" ToolTip="关闭 (Esc)"
+                    <Button x:Name="CloseButton" Style="{StaticResource TitleIconButton}" Click="Close_Click" ToolTip="关闭 (Esc)"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <Path Data="M 6,6 L 18,18 M 18,6 L 6,18" Width="13" Height="13" Stretch="Uniform"
                               StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"

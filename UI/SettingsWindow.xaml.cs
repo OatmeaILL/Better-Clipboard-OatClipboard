@@ -1,9 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using MaiCopy.Core;
+using OatClipboard.Core;
 
-namespace MaiCopy.UI;
+namespace OatClipboard.UI;
 
 /// <summary>
 /// 设置窗口：把原先散在托盘菜单里的选项集中到这里。
@@ -22,6 +22,8 @@ public partial class SettingsWindow : Window
         _app = app;
 
         _loading = true;
+        ApplyLanguage();
+        SelectLanguage(app.Settings.Language);
         SelectTheme(ThemeManager.Mode);
         SelectHotkey(app.CurrentHotkey);
         SelectBatch(app.Settings.PreviewBatchSize);
@@ -31,6 +33,57 @@ public partial class SettingsWindow : Window
         TrashRetentionBox.Text = app.Settings.TrashRetentionDays.ToString();
         ClearOnStartupSwitch.IsChecked = app.Settings.ClearOnStartup;
         _loading = false;
+    }
+
+    /// <summary>按当前语言重新设置窗口里所有静态文案。</summary>
+    private void ApplyLanguage()
+    {
+        Title = L10n.T("window.settings");
+        HeaderText.Text = L10n.T("set.title");
+        CloseButton.ToolTip = L10n.T("tip.close");
+
+        LanguageTitle.Text = L10n.T("set.language");
+        LanguageHint.Text = L10n.T("set.languageHint");
+        LanguageZh.Content = L10n.T("set.langZh");
+        LanguageEn.Content = L10n.T("set.langEn");
+
+        ThemeTitle.Text = L10n.T("set.theme");
+        ThemeHint.Text = L10n.T("set.themeHint");
+        ThemeSystem.Content = L10n.T("set.themeSystem");
+        ThemeLight.Content = L10n.T("set.themeLight");
+        ThemeDark.Content = L10n.T("set.themeDark");
+
+        HotkeyTitle.Text = L10n.T("set.hotkey");
+        HotkeyHint.Text = L10n.T("set.hotkeyHint");
+
+        StartupTitle.Text = L10n.T("set.startup");
+        StartupHint.Text = L10n.T("set.startupHint");
+
+        WinVTitle.Text = L10n.T("set.winv");
+        WinVHint.Text = L10n.T("set.winvHint");
+
+        BatchTitle.Text = L10n.T("set.batch");
+        BatchHint.Text = L10n.T("set.batchHint");
+
+        CleanupTitle.Text = L10n.T("set.cleanup");
+        CleanupHint.Text = L10n.T("set.cleanupHint");
+        RetentionLabel.Text = L10n.T("set.retention");
+        RetentionUnit.Text = L10n.T("set.days");
+        RetentionHint.Text = L10n.T("set.retentionHint");
+        RetentionBox.ToolTip = L10n.T("set.retentionHint");
+        TrashRetentionLabel.Text = L10n.T("set.trashRetention");
+        TrashRetentionUnit.Text = L10n.T("set.days");
+        TrashRetentionHint.Text = L10n.T("set.trashRetentionHint");
+        TrashRetentionBox.ToolTip = L10n.T("set.trashRetentionTip");
+
+        ClearOnStartupTitle.Text = L10n.T("set.clearOnStartup");
+        ClearOnStartupHint.Text = L10n.T("set.clearOnStartupHint");
+    }
+
+    private void SelectLanguage(string language)
+    {
+        var target = language == L10n.En ? LanguageEn : LanguageZh;
+        target.IsChecked = true;
     }
 
     private void SelectTheme(AppThemeMode mode)
@@ -69,6 +122,19 @@ public partial class SettingsWindow : Window
         };
 
         target.IsChecked = true;
+    }
+
+    private void Language_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not RadioButton { Tag: string tag })
+        {
+            return;
+        }
+
+        _app.SetLanguage(tag);
+
+        // 语言变了，本窗口自己也要重排一遍文案；主面板与托盘由 App 负责刷新。
+        ApplyLanguage();
     }
 
     private void Theme_Checked(object sender, RoutedEventArgs e)

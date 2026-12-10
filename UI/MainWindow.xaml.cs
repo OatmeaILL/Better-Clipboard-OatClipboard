@@ -10,9 +10,9 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using MaiCopy.Core;
+using OatClipboard.Core;
 
-namespace MaiCopy.UI;
+namespace OatClipboard.UI;
 
 public partial class MainWindow : Window
 {
@@ -76,6 +76,26 @@ public partial class MainWindow : Window
         private set => SetValue(IsTrashViewProperty, value);
     }
 
+    /// <summary>卡片模板里的置顶按钮提示，跟随界面语言。</summary>
+    public static readonly DependencyProperty PinTooltipProperty =
+        DependencyProperty.Register(nameof(PinTooltip), typeof(string), typeof(MainWindow), new PropertyMetadata(string.Empty));
+
+    /// <summary>卡片模板里的更多按钮提示，跟随界面语言。</summary>
+    public static readonly DependencyProperty MoreTooltipProperty =
+        DependencyProperty.Register(nameof(MoreTooltip), typeof(string), typeof(MainWindow), new PropertyMetadata(string.Empty));
+
+    public string PinTooltip
+    {
+        get => (string)GetValue(PinTooltipProperty);
+        set => SetValue(PinTooltipProperty, value);
+    }
+
+    public string MoreTooltip
+    {
+        get => (string)GetValue(MoreTooltipProperty);
+        set => SetValue(MoreTooltipProperty, value);
+    }
+
     public MainWindow(HistoryStore store)
     {
         InitializeComponent();
@@ -111,7 +131,65 @@ public partial class MainWindow : Window
         };
 
         _ready = true;
+        ApplyLanguage();
         UpdateStatus();
+    }
+
+    /// <summary>语言切换后由 App 调用：刷新文案、清掉条目上的本地化缓存并重建列表。</summary>
+    public void RefreshLanguage()
+    {
+        ApplyLanguage();
+
+        foreach (var entry in _store.Entries)
+        {
+            entry.InvalidateLocalizedText();
+        }
+
+        _view.Refresh();
+        UpdateStatus();
+    }
+
+    /// <summary>把窗口里所有静态控件文案按当前语言重新赋一遍。</summary>
+    private void ApplyLanguage()
+    {
+        Title = L10n.T("app.title");
+
+        SearchToggleButton.ToolTip = L10n.T("tip.search");
+        SearchPlaceholder.Text = L10n.T("search.placeholder");
+        ClearSearchButton.ToolTip = L10n.T("tip.clearSearch");
+        SettingsButton.ToolTip = L10n.T("tip.settings");
+        ClearAllButton.ToolTip = L10n.T("tip.clearAll");
+        CloseButton.ToolTip = L10n.T("tip.close");
+
+        TabAll.ToolTip = L10n.T("tab.all");
+        TabText.ToolTip = L10n.T("tab.text");
+        TabImage.ToolTip = L10n.T("tab.image");
+        TabFiles.ToolTip = L10n.T("tab.files");
+        TabPinned.ToolTip = L10n.T("tab.pinned");
+        TabTrash.ToolTip = L10n.T("tab.trash");
+
+        PinTooltip = L10n.T("card.pin");
+        MoreTooltip = L10n.T("card.more");
+
+        ConfirmCancel.Content = L10n.T("confirm.cancel");
+        SetConfirmText();
+    }
+
+    /// <summary>按当前视图设置清空确认层的标题、正文与按钮文字。</summary>
+    private void SetConfirmText()
+    {
+        if (IsTrashView)
+        {
+            ConfirmTitle.Text = L10n.T("confirm.trashTitle");
+            ConfirmBody.Text = L10n.T("confirm.trashBody");
+            ConfirmOk.Content = L10n.T("confirm.trashOk");
+        }
+        else
+        {
+            ConfirmTitle.Text = L10n.T("confirm.clearTitle");
+            ConfirmBody.Text = L10n.T("confirm.clearBody");
+            ConfirmOk.Content = L10n.T("confirm.clearOk");
+        }
     }
 
     /// <summary>在鼠标位置显示面板：先按物理像素摆好位置，再原地淡入。</summary>
@@ -262,19 +340,7 @@ public partial class MainWindow : Window
         }
 
         // 同一个确认层，按当前视图切换语义与文案。
-        if (IsTrashView)
-        {
-            ConfirmTitle.Text = "清空回收站？";
-            ConfirmBody.Text = "回收站里的记录会被彻底删除，包括本程序缓存的图片，无法恢复。不会影响你电脑上的任何原始文件。";
-            ConfirmOk.Content = "彻底删除";
-        }
-        else
-        {
-            ConfirmTitle.Text = "清空未置顶的历史？";
-            ConfirmBody.Text = "置顶的条目会保留。被清空的记录会移入回收站，可以随时恢复。";
-            ConfirmOk.Content = "清空";
-        }
-
+        SetConfirmText();
         ConfirmOverlay.Visibility = Visibility.Visible;
     }
 
@@ -538,21 +604,21 @@ public partial class MainWindow : Window
 
         CountText.Text = _kindFilter switch
         {
-            "trash" => $"回收站 {shown} 项",
-            "all" => $"{shown} 项",
-            _ => $"{shown} / {_store.ActiveCount} 项"
+            "trash" => L10n.F("count.trash", shown),
+            "all" => L10n.F("count.all", shown),
+            _ => L10n.F("count.filtered", shown, _store.ActiveCount)
         };
 
         EmptyHint.Text = _kindFilter == "trash"
-            ? "回收站是空的"
+            ? L10n.T("empty.trash")
             : _store.ActiveCount == 0
-                ? "还没有历史记录，复制点什么试试"
-                : "没有匹配的记录";
+                ? L10n.T("empty.history")
+                : L10n.T("empty.noMatch");
         EmptyHint.Visibility = shown == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         if (!_toastTimer.IsEnabled)
         {
-            StatusText.Text = $"图片缓存 {ClipboardEntry.FormatBytes(blobBytes)}";
+            StatusText.Text = L10n.F("status.blobCache", ClipboardEntry.FormatBytes(blobBytes));
         }
     }
 
@@ -769,12 +835,12 @@ public partial class MainWindow : Window
     private void DeleteEntry(ClipboardEntry entry)
     {
         _store.Remove(entry);
-        ShowToast("已移入回收站 · Ctrl+Z 可撤销");
+        ShowToast(L10n.T("toast.deleted"));
     }
 
     private void UndoDelete()
     {
-        ShowToast(_store.UndoLastDelete() ? "已从回收站撤销一条" : "回收站里没有可撤销的记录");
+        ShowToast(_store.UndoLastDelete() ? L10n.T("toast.undone") : L10n.T("toast.nothingUndo"));
     }
 
     private void TogglePin(ClipboardEntry entry)
@@ -795,10 +861,10 @@ public partial class MainWindow : Window
         _suppressAutoHide = true;
         try
         {
-            var name = $"MaiCopy-{entry.CreatedUtc.ToLocalTime():yyyyMMdd-HHmmss}.png";
+            var name = $"OatClipboard-{entry.CreatedUtc.ToLocalTime():yyyyMMdd-HHmmss}.png";
             if (SafeFile.SavePngWithDialog(this, blob, name))
             {
-                ShowToast("已保存");
+                ShowToast(L10n.T("toast.saved"));
             }
         }
         finally
@@ -817,7 +883,7 @@ public partial class MainWindow : Window
         var sources = all.Where(File.Exists).ToList();
         if (sources.Count == 0)
         {
-            ShowToast("没有可保存的文件（文件夹或已不存在的项不会复制）", true);
+            ShowToast(L10n.T("toast.noFilesToSave"), true);
             return;
         }
 
@@ -830,19 +896,19 @@ public partial class MainWindow : Window
                 return;
             }
 
-            ShowToast($"正在保存 {sources.Count} 项…");
+            ShowToast(L10n.F("toast.saving", sources.Count));
             var (copied, failed) = await Task.Run(() => SafeFile.CopyFiles(folder, sources));
 
-            var message = $"已保存 {copied} 项";
+            var message = L10n.F("toast.savedCount", copied);
             if (failed > 0)
             {
-                message += $"，{failed} 项失败";
+                message += L10n.F("toast.failedCount", failed);
             }
 
             var skipped = all.Count - sources.Count;
             if (skipped > 0)
             {
-                message += $"，跳过 {skipped} 项";
+                message += L10n.F("toast.skippedCount", skipped);
             }
 
             ShowToast(message, failed > 0);
@@ -850,7 +916,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log.Error("另存文件失败", ex);
-            ShowToast("另存失败：" + ex.Message, true);
+            ShowToast(L10n.T("toast.saveFailed") + ex.Message, true);
         }
         finally
         {
@@ -863,7 +929,7 @@ public partial class MainWindow : Window
         var existing = entry.Files?.FirstOrDefault(path => File.Exists(path) || Directory.Exists(path));
         if (existing is null)
         {
-            ShowToast("源文件已不存在", true);
+            ShowToast(L10n.T("toast.sourceMissing"), true);
             return;
         }
 
@@ -886,45 +952,45 @@ public partial class MainWindow : Window
             DataContext = entry
         };
 
-        menu.Items.Add(CreateMenuItem("复制", () => CopyEntry(entry)));
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.copy"), () => CopyEntry(entry)));
 
         if (entry.Kind == EntryKind.RichText)
         {
-            menu.Items.Add(CreateMenuItem("复制为纯文本", () => CopyPlainText(entry)));
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.copyPlain"), () => CopyPlainText(entry)));
         }
 
         if (entry.Kind is EntryKind.Text or EntryKind.RichText)
         {
-            menu.Items.Add(CreateMenuItem("展开文本…", () => ShowTextWindow(entry)));
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.expand"), () => ShowTextWindow(entry)));
         }
 
         if (entry.HasFiles)
         {
             // 图片文件和普通文件共用同一套路径操作，区别只在文案。
-            var label = entry.ItemCount > 1 ? "打开第一个" : "打开";
+            var label = entry.ItemCount > 1 ? L10n.T("menu.openFirst") : L10n.T("menu.open");
             menu.Items.Add(CreateMenuItem(label, () => OpenEntry(entry)));
-            menu.Items.Add(CreateMenuItem("缩略图预览…", () => ShowGallery(entry)));
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.gallery"), () => ShowGallery(entry)));
         }
         else if (entry.Kind == EntryKind.Image)
         {
-            menu.Items.Add(CreateMenuItem("打开", () => OpenEntry(entry)));
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.open"), () => OpenEntry(entry)));
         }
 
-        menu.Items.Add(CreateMenuItem(entry.IsPinned ? "取消置顶" : "置顶", () => TogglePin(entry)));
+        menu.Items.Add(CreateMenuItem(entry.IsPinned ? L10n.T("menu.unpin") : L10n.T("menu.pin"), () => TogglePin(entry)));
 
         if (entry.Kind == EntryKind.Image && entry.Blob is not null)
         {
-            menu.Items.Add(CreateMenuItem("另存为…", () => SaveImage(entry)));
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.saveAs"), () => SaveImage(entry)));
         }
 
         if (entry.HasFiles)
         {
-            menu.Items.Add(CreateMenuItem("另存为…", () => SaveFiles(entry)));
-            menu.Items.Add(CreateMenuItem("在资源管理器中显示", () => RevealFiles(entry)));
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.saveAs"), () => SaveFiles(entry)));
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.reveal"), () => RevealFiles(entry)));
         }
 
         menu.Items.Add(new Separator());
-        menu.Items.Add(CreateMenuItem("移入回收站", () => DeleteEntry(entry)));
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.trash"), () => DeleteEntry(entry)));
         menu.IsOpen = true;
     }
 
@@ -937,7 +1003,7 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrEmpty(path) || (!File.Exists(path) && !Directory.Exists(path)))
         {
-            ShowToast("文件已不存在", true);
+            ShowToast(L10n.T("toast.fileGone"), true);
             return;
         }
 
@@ -949,7 +1015,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log.Error("打开文件失败", ex);
-            ShowToast("打开失败：" + ex.Message, true);
+            ShowToast(L10n.T("toast.openFailed") + ex.Message, true);
         }
     }
 
@@ -1046,21 +1112,21 @@ public partial class MainWindow : Window
             DataContext = entry
         };
 
-        menu.Items.Add(CreateMenuItem("恢复", () => RestoreEntry(entry)));
-        menu.Items.Add(CreateMenuItem("彻底删除", () => PurgeEntry(entry)));
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.restore"), () => RestoreEntry(entry)));
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.purge"), () => PurgeEntry(entry)));
         menu.IsOpen = true;
     }
 
     private void RestoreEntry(ClipboardEntry entry)
     {
         _store.Restore(entry);
-        ShowToast("已恢复到历史记录");
+        ShowToast(L10n.T("toast.restored"));
     }
 
     private void PurgeEntry(ClipboardEntry entry)
     {
         _store.Purge(entry);
-        ShowToast("已彻底删除");
+        ShowToast(L10n.T("toast.purged"));
     }
 
     private MenuItem CreateMenuItem(string header, Action action)
@@ -1378,12 +1444,12 @@ public partial class MainWindow : Window
         if (IsTrashView)
         {
             var purged = _store.PurgeAllDeleted();
-            ShowToast(purged == 0 ? "回收站已经是空的" : $"已彻底删除 {purged} 条");
+            ShowToast(purged == 0 ? L10n.T("toast.trashEmpty") : L10n.F("toast.purgedCount", purged));
             return;
         }
 
         var count = _store.ClearUnpinned();
-        ShowToast(count == 0 ? "没有可清空的未置顶条目" : $"已移入回收站 {count} 条 · Ctrl+Z 可撤销");
+        ShowToast(count == 0 ? L10n.T("toast.noUnpinned") : L10n.F("toast.clearedCount", count));
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => HideAnimated();

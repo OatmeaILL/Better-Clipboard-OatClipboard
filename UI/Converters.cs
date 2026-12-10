@@ -6,9 +6,9 @@ using System.Windows.Data;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using MaiCopy.Core;
+using OatClipboard.Core;
 
-namespace MaiCopy.UI;
+namespace OatClipboard.UI;
 
 /// <summary>
 /// 把缩略图路径变成图像。带缓存，并且用 OnLoad 读完后立刻释放文件句柄。
@@ -242,27 +242,27 @@ public sealed class RelativeTimeConverter : IValueConverter
 
         if (span.TotalSeconds < 60)
         {
-            return "刚刚";
+            return L10n.T("time.justNow");
         }
 
         if (span.TotalMinutes < 60)
         {
-            return $"{(int)span.TotalMinutes} 分钟前";
+            return L10n.F("time.minutesAgo", (int)span.TotalMinutes);
         }
 
         if (span.TotalHours < 24)
         {
-            return $"{(int)span.TotalHours} 小时前";
+            return L10n.F("time.hoursAgo", (int)span.TotalHours);
         }
 
         if (local.Date == DateTime.Today.AddDays(-1))
         {
-            return "昨天 " + local.ToString("HH:mm");
+            return L10n.F("time.yesterday", local.ToString("HH:mm"));
         }
 
         if (span.TotalDays < 7)
         {
-            return $"{(int)span.TotalDays} 天前";
+            return L10n.F("time.daysAgo", (int)span.TotalDays);
         }
 
         return local.ToString("MM-dd HH:mm");

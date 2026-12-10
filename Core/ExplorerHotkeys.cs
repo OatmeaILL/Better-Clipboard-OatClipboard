@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Win32;
 
-namespace MaiCopy.Core;
+namespace OatClipboard.Core;
 
 /// <summary>
 /// Win+字母 这类系统快捷键归资源管理器管，普通 RegisterHotKey 会被占用（错误 1409）。
