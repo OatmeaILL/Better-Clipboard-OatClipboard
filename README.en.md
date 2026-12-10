@@ -10,17 +10,19 @@ A clipboard manager for Windows, built to replace the built-in Win+V. C# / WPF o
 
 ## Why
 
-Win+V sometimes drops entries for no obvious reason. OatClipboard writes every copy into a local gzip index and PNG cache. Nothing leaves the machine.
+Win+V sometimes drops entries for no obvious reason. OatClipboard writes every copy into a local gzip index and PNG cache.
 
 ## What's different
 
-- **The index can't be corrupted**: it's written to a temp file and swapped in whole. A crash or power loss costs you the last few seconds of changes, never a broken index. A failed load is backed up as `.bad` instead of starting empty.
-- **Fully offline**: no account, no network calls, no telemetry. There isn't a single HTTP client in the code.
-- **No third-party dependencies**: 27 source files, roughly 8,500 lines, zero NuGet packages. You get an exe and a dll; a self-contained publish doesn't even need .NET installed.
-- **Files are paths only**: copying two hundred files doesn't stuff two hundred copies into the cache, and your files are never read, moved, or deleted. Emptying the trash only clears this app's records and thumbnails.
-- **Migrating is copying a folder**: history, settings, and caches all live in `data\` next to the executable.
-- **Win+V takeover is reversible**: switch it off in settings and Explorer's shortcut returns. No leftover threads or registry junk.
-- **Language and theme apply instantly**: no restart; the panel, settings, and tray all follow. Preview windows that are already open need to be reopened.
+Saves go to a `.tmp` file and then replace the index in one move, so a power cut costs you the last few seconds at most, never a half-written file. If loading fails, the broken index is renamed to `.bad` and kept instead of starting from empty.
+
+The app never goes online, and there is no HTTP client in the code. 27 source files, about 8,500 lines, and no NuGet packages at all. It builds to an exe and a dll; a self-contained publish doesn't even need .NET installed.
+
+Files and folders are stored as paths, so nothing goes into the cache except thumbnails. Emptying the trash and "Remove from record" delete this app's records, never your files.
+
+History, settings, and caches all live in `data\` next to the executable. Copying the folder to another PC is all it takes; there's no export step. Taking over Win+V is one registry value; switch it off in settings and it's gone.
+
+Language and theme apply without a restart.
 
 ## Features
 
