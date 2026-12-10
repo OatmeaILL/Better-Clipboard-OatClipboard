@@ -12,6 +12,16 @@ A clipboard manager for Windows, built to replace the built-in Win+V. C# / WPF o
 
 Win+V sometimes drops entries for no obvious reason. OatClipboard writes every copy into a local gzip index and PNG cache. Nothing leaves the machine.
 
+## What's different
+
+- **The index can't be corrupted**: it's written to a temp file and swapped in whole. A crash or power loss costs you the last few seconds of changes, never a broken index. A failed load is backed up as `.bad` instead of starting empty.
+- **Fully offline**: no account, no network calls, no telemetry. There isn't a single HTTP client in the code.
+- **No third-party dependencies**: 27 source files, roughly 8,500 lines, zero NuGet packages. You get an exe and a dll; a self-contained publish doesn't even need .NET installed.
+- **Files are paths only**: copying two hundred files doesn't stuff two hundred copies into the cache, and your files are never read, moved, or deleted. Emptying the trash only clears this app's records and thumbnails.
+- **Migrating is copying a folder**: history, settings, and caches all live in `data\` next to the executable.
+- **Win+V takeover is reversible**: switch it off in settings and Explorer's shortcut returns. No leftover threads or registry junk.
+- **Language and theme apply instantly**: no restart; the panel, settings, and tray all follow. Preview windows that are already open need to be reopened.
+
 ## Features
 
 - Text, rich text (RTF / HTML), clipboard images, image files, files and folders
