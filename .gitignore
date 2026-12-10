@@ -1,0 +1,26 @@
+# Build outputs
+bin/
+obj/
+
+# Runtime user data (real clipboard history, caches, logs) — never commit
+data/
+*.json.gz
+log.txt
+log.txt.*
+
+# Screenshots / temp
+.screenshots/
+*.tmp
+
+# Visual Studio / Rider
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# OS junk
+Thumbs.db
+desktop.ini
+.DS_Store

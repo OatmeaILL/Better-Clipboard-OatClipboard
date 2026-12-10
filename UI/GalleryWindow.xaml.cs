@@ -1,0 +1,299 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using MaiCopy.Core;
+
+namespace MaiCopy.UI;
+
+/// <summary>
+/// 带路径条目的缩略图预览：默认只加载前一批，点省略号再加载下一批。
+/// 全程只读源文件，缩略图在后台解码，双击才用系统默认程序打开。
+/// </summary>
+public partial class GalleryWindow : Window
+{
+    private const double SlideInOffset = 36;
+    private const int TileImageSide = 160;
+
+    /// <summary>同时最多解码 3 张，避免一批几十张把磁盘打满。</summary>
+    private static readonly SemaphoreSlim DecodeGate = new(3, 3);
+
+    private readonly ClipboardEntry _entry;
+    private readonly int _batchSize;
+    private int _shown;
+    private Border? _moreTile;
+    private bool _closed;
+
+    public GalleryWindow(ClipboardEntry entry, int batchSize)
+    {
+        InitializeComponent();
+
+        _entry = entry;
+        _batchSize = Math.Clamp(batchSize, 1, 200);
+
+        Title = "MaiCopy · " + entry.Title;
+        TitleText.Text = entry.Title;
+
+        Loaded += OnLoaded;
+        Closed += (_, _) => _closed = true;
+        UpdatePinVisual();
+        LoadNextBatch();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        RootShift.X = SlideInOffset;
+        Root.Opacity = 0;
+
+        var slide = new DoubleAnimation(SlideInOffset, 0, TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        slide.Completed += (_, _) =>
+        {
+            RootShift.BeginAnimation(TranslateTransform.XProperty, null);
+            RootShift.X = 0;
+        };
+
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+        fade.Completed += (_, _) =>
+        {
+            Root.BeginAnimation(OpacityProperty, null);
+            Root.Opacity = 1;
+        };
+
+        RootShift.BeginAnimation(TranslateTransform.XProperty, slide);
+        Root.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private void LoadNextBatch()
+    {
+        if (_entry.Files is not { Count: > 0 } files)
+        {
+            StatusText.Text = "这条记录没有源文件";
+            return;
+        }
+
+        if (_moreTile is not null)
+        {
+            Host.Children.Remove(_moreTile);
+            _moreTile = null;
+        }
+
+        var end = Math.Min(files.Count, _shown + _batchSize);
+        for (var index = _shown; index < end; index++)
+        {
+            Host.Children.Add(CreateTile(files[index]));
+        }
+
+        _shown = end;
+
+        if (_shown < files.Count)
+        {
+            _moreTile = CreateMoreTile(files.Count - _shown);
+            Host.Children.Add(_moreTile);
+        }
+
+        StatusText.Text = $"已显示 {_shown} / {files.Count} 项 · 双击可打开";
+    }
+
+    private Border CreateTile(string path)
+    {
+        var card = new Border
+        {
+            Width = 104,
+            Height = 124,
+            Margin = new Thickness(0, 0, 8, 8),
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)FindResource("ThumbBgBrush"),
+            ToolTip = path
+        };
+
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(92) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var image = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            Margin = new Thickness(6, 6, 6, 0)
+        };
+        Grid.SetRow(image, 0);
+        grid.Children.Add(image);
+
+        var exists = File.Exists(path) || Directory.Exists(path);
+        var name = new TextBlock
+        {
+            Text = exists ? Path.GetFileName(path) : Path.GetFileName(path) + "（已不存在）",
+            FontSize = 10,
+            Margin = new Thickness(6, 2, 6, 4),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)FindResource(exists ? "TextSecondaryBrush" : "DangerBrush")
+        };
+        Grid.SetRow(name, 1);
+        grid.Children.Add(name);
+
+        card.Child = grid;
+        card.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount == 2)
+            {
+                OpenPath(path);
+            }
+        };
+
+        LoadTileImage(image, path);
+        return card;
+    }
+
+    private Border CreateMoreTile(int remaining)
+    {
+        var card = new Border
+        {
+            Width = 104,
+            Height = 124,
+            Margin = new Thickness(0, 0, 8, 8),
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)FindResource("ThumbBgBrush"),
+            Cursor = Cursors.Hand,
+            ToolTip = $"继续加载下一批（还有 {remaining} 项）"
+        };
+
+        var stack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = "…",
+            FontSize = 22,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Foreground = (Brush)FindResource("TextSecondaryBrush")
+        });
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = $"还有 {remaining} 项",
+            FontSize = 10,
+            Margin = new Thickness(0, 4, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Foreground = (Brush)FindResource("TextTertiaryBrush")
+        });
+
+        card.Child = stack;
+        card.MouseLeftButtonUp += (_, _) => LoadNextBatch();
+        return card;
+    }
+
+    /// <summary>
+    /// 后台解码缩略图。解码完成后必须显式切回窗口所属的调度器，
+    /// 不能依赖 await 捕获的同步上下文——上下文缺失时继续在线程池上跑，
+    /// 任何 UI 操作都会抛"调用线程无法访问此对象"。
+    /// </summary>
+    private async void LoadTileImage(Image target, string path)
+    {
+        var isDirectory = Directory.Exists(path);
+        if (isDirectory || !FilePreview.CanPreview(path))
+        {
+            ShowIcon(target, path, isDirectory);
+            return;
+        }
+
+        var dispatcher = Dispatcher;
+        BitmapSource? source = null;
+        try
+        {
+            await DecodeGate.WaitAsync();
+            try
+            {
+                source = await Task.Run(() => FilePreview.TryDecode(path, TileImageSide, out var bitmap)
+                    ? bitmap
+                    : null);
+            }
+            finally
+            {
+                DecodeGate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"预览解码失败：{path} | {ex.Message}");
+        }
+
+        _ = dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            if (source is not null)
+            {
+                target.Source = source;
+            }
+            else
+            {
+                ShowIcon(target, path, false);
+            }
+        }));
+    }
+
+    private void ShowIcon(Image target, string path, bool isDirectory)
+    {
+        target.Source = FileIconConverter.GetIcon(path, isDirectory);
+        target.Stretch = Stretch.Uniform;
+        target.Margin = new Thickness(22, 18, 22, 6);
+    }
+
+    private static void OpenPath(string path)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            Log.Info($"已用系统默认方式打开：{path}");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("打开文件失败", ex);
+        }
+    }
+
+    private void Pin_Click(object sender, RoutedEventArgs e)
+    {
+        Topmost = !Topmost;
+        UpdatePinVisual();
+    }
+
+    private void UpdatePinVisual()
+    {
+        var key = Topmost ? "AccentBrush" : "TextSecondaryBrush";
+        if (FindResource(key) is Brush brush)
+        {
+            PinIcon.Stroke = brush;
+            PinIcon.Fill = Topmost ? brush : null;
+        }
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            Close();
+            e.Handled = true;
+        }
+    }
+}

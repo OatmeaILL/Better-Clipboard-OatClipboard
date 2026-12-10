@@ -1,0 +1,1547 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using MaiCopy.Core;
+
+namespace MaiCopy.UI;
+
+public partial class MainWindow : Window
+{
+    private const double DefaultHeight = 560;
+    private const double EnterOffset = 10;
+
+    /// <summary>不贴边时的退场位移，只移动一小段再淡出。</summary>
+    private const double SinkOffset = 14;
+
+    /// <summary>与工作区边缘距离小于这个值就认为"贴边"，退场改为向该方向滑出。</summary>
+    private const double EdgeThreshold = 24;
+
+    /// <summary>滑出屏幕时多走的余量，避免残影留在边上。</summary>
+    private const double EdgeGap = 8;
+
+    private const int ScreenMargin = 4;
+
+    private readonly HistoryStore _store;
+    private readonly ICollectionView _view;
+    private readonly DispatcherTimer _toastTimer;
+    private readonly TranslateTransform _panelShift = new();
+    private readonly DispatcherTimer _scrollTimer;
+
+    /// <summary>已打开的子窗口，键是"类型:条目 id"，用于避免同一预览重复弹窗。</summary>
+    private readonly Dictionary<string, Window> _childWindows = new();
+
+    private string _kindFilter = "all";
+    private string _searchText = string.Empty;
+    private bool _ready;
+    private bool _isHiding;
+    private bool _suppressAutoHide;
+    private bool _fileStateRunning;
+
+    /// <summary>滚轮平滑滚动：目标位置、当前画面位置、动画起点。</summary>
+    private ScrollViewer? _listScroll;
+    private double _scrollTarget;
+    private double _scrollCurrent;
+    private double _scrollFrom;
+    private long _scrollStartTicks;
+    private bool _scrollAnimating;
+
+    /// <summary>打开面板前的前台窗口，粘贴时把焦点还回去。</summary>
+    private IntPtr _targetWindow;
+
+    private const double SearchCollapsedWidth = 26;
+    private const double SearchExpandedWidth = 250;
+    private const double IndicatorWidth = 18;
+    private bool _searchExpanded;
+
+    /// <summary>当前选中的分类页签，指示条跟随它移动。</summary>
+    private RadioButton? _currentTab;
+    private bool _indicatorPending;
+
+    /// <summary>当前是否在回收站视图，卡片模板用它隐藏置顶按钮。</summary>
+    public static readonly DependencyProperty IsTrashViewProperty =
+        DependencyProperty.Register(nameof(IsTrashView), typeof(bool), typeof(MainWindow), new PropertyMetadata(false));
+
+    public bool IsTrashView
+    {
+        get => (bool)GetValue(IsTrashViewProperty);
+        private set => SetValue(IsTrashViewProperty, value);
+    }
+
+    public MainWindow(HistoryStore store)
+    {
+        InitializeComponent();
+
+        _store = store;
+        DataContext = store;
+
+        _view = CollectionViewSource.GetDefaultView(store.Entries);
+        _view.Filter = FilterEntry;
+
+        // 滚动缓动用固定 15ms 的定时器推进，避免在渲染回调里改滚动位置造成重入。
+        _scrollTimer = new DispatcherTimer(DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(15)
+        };
+        _scrollTimer.Tick += OnScrollTick;
+
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            StatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
+            UpdateStatus();
+        };
+
+        store.EntriesChanged += (_, _) => UpdateStatus();
+
+        // 删除/恢复不改变集合本身，需要主动重新过滤视图。
+        store.EntryStateChanged += () =>
+        {
+            _view.Refresh();
+            UpdateStatus();
+        };
+
+        _ready = true;
+        UpdateStatus();
+    }
+
+    /// <summary>在鼠标位置显示面板：先按物理像素摆好位置，再原地淡入。</summary>
+    public void ShowAnimated()
+    {
+        // 子窗口打开期间会临时取消置顶，每次唤出都要恢复，否则面板会被别的窗口盖住。
+        Topmost = true;
+
+        if (_isHiding)
+        {
+            // 退场途中又被唤出：把变换和透明度复位到"可见"状态，不要重新走一遍入场。
+            _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
+            _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
+            _panelShift.X = 0;
+            _panelShift.Y = 0;
+            BeginAnimation(OpacityProperty, null);
+            Opacity = 1;
+            Panel.CacheMode = null;
+            _isHiding = false;
+            Activate();
+            FocusList();
+            return;
+        }
+
+        if (IsVisible)
+        {
+            Activate();
+            FocusList();
+            return;
+        }
+
+        AdjustHeight();
+        ResetSearch();
+
+        // 关键：位移和透明度要在 Show 之前就绪。
+        // 否则窗口先以原位显示一帧，再被下移 10px 开始动画，看起来就是"上下抖一下"。
+        Panel.RenderTransform = _panelShift;
+        _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
+        _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
+        _panelShift.X = 0;
+        _panelShift.Y = EnterOffset;
+
+        BeginAnimation(OpacityProperty, null);
+        Opacity = 0;
+        _suppressAutoHide = false;
+        Show();
+        RefreshEntries();
+        PrewarmThumbnails();
+
+        // 窗口此刻还是透明的，挪动不会闪烁；必须在 Show 之后才能拿到窗口句柄。
+        ScreenPlacement.PlaceAtCursor(new WindowInteropHelper(this).Handle, ScreenMargin);
+        StartEnterAnimation();
+        UpdateTabIndicator(false);
+        Activate();
+        FocusList();
+    }
+
+    /// <summary>
+    /// 退场分两种情况：
+    /// 1. 面板贴着显示器某条边时，朝那条边滑出屏幕（贴上边就往上退，其他方向同理）；
+    /// 2. 面板在屏幕中间时，只向下轻移一小段并快速淡出，距离短、不会出现"嗖一下飞走"的突兀感。
+    /// 所有位移都用 RenderTransform，不碰 Window.Left/Top——那两个属性由 Win32 直接摆放，并不可靠。
+    /// </summary>
+    public void HideAnimated()
+    {
+        if (!IsVisible || _isHiding)
+        {
+            return;
+        }
+
+        _isHiding = true;
+        Panel.RenderTransform = _panelShift;
+
+        var handle = new WindowInteropHelper(this).Handle;
+        var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var edge = ScreenPlacement.TryGetExitEdge(handle, dpi, EdgeThreshold, EdgeGap, out var distance);
+
+        // 位移期间用位图缓存，避免每帧重绘阴影和文字导致掉帧。
+        Panel.CacheMode = new BitmapCache();
+
+        if (edge == ScreenPlacement.ExitEdge.None)
+        {
+            // 非贴边：向下 14px + 淡出，170ms 内完成。
+            var sink = new DoubleAnimation(0, SinkOffset, TimeSpan.FromMilliseconds(170))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+
+            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(170));
+
+            var finished = 0;
+            void OnDone()
+            {
+                // 两个动画各自 Complete 一次，只处理第一次。
+                if (Interlocked.Exchange(ref finished, 1) == 1)
+                {
+                    return;
+                }
+
+                FinishHide();
+            }
+
+            sink.Completed += (_, _) => OnDone();
+            fade.Completed += (_, _) => OnDone();
+
+            _panelShift.BeginAnimation(TranslateTransform.YProperty, sink);
+            BeginAnimation(OpacityProperty, fade);
+            return;
+        }
+
+        // 贴边：朝对应方向移出工作区。距离已经算到屏幕外。
+        var target = edge is ScreenPlacement.ExitEdge.Top or ScreenPlacement.ExitEdge.Left
+            ? -distance
+            : distance;
+
+        var property = edge is ScreenPlacement.ExitEdge.Left or ScreenPlacement.ExitEdge.Right
+            ? TranslateTransform.XProperty
+            : TranslateTransform.YProperty;
+
+        var slide = new DoubleAnimation(0, target, TimeSpan.FromMilliseconds(190))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+
+        slide.Completed += (_, _) => FinishHide();
+        _panelShift.BeginAnimation(property, slide);
+    }
+
+    private void FinishHide()
+    {
+        StopScrollAnimation();
+        _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
+        _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
+        _panelShift.X = 0;
+        _panelShift.Y = 0;
+        BeginAnimation(OpacityProperty, null);
+        Opacity = 1;
+        Panel.CacheMode = null;
+        _isHiding = false;
+        Hide();
+    }
+
+    public void RequestClear()
+    {
+        if (!IsVisible)
+        {
+            ShowAnimated();
+        }
+
+        // 同一个确认层，按当前视图切换语义与文案。
+        if (IsTrashView)
+        {
+            ConfirmTitle.Text = "清空回收站？";
+            ConfirmBody.Text = "回收站里的记录会被彻底删除，包括本程序缓存的图片，无法恢复。不会影响你电脑上的任何原始文件。";
+            ConfirmOk.Content = "彻底删除";
+        }
+        else
+        {
+            ConfirmTitle.Text = "清空未置顶的历史？";
+            ConfirmBody.Text = "置顶的条目会保留。被清空的记录会移入回收站，可以随时恢复。";
+            ConfirmOk.Content = "清空";
+        }
+
+        ConfirmOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void AdjustHeight()
+    {
+        var work = SystemParameters.WorkArea;
+        Height = Math.Min(DefaultHeight, Math.Max(320, work.Height - 24));
+    }
+
+    private void StartEnterAnimation()
+    {
+        // 这里不要用 BitmapCache：窗口此时还是 Opacity=0，WPF 可能跳过绘制，
+        // 缓存里就是一张空/全黑位图，淡入时表现为"黑一下"。退场时窗口已绘制完成，才适合缓存。
+
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
+        fade.Completed += (_, _) =>
+        {
+            BeginAnimation(OpacityProperty, null);
+            Opacity = 1;
+        };
+
+        var rise = new DoubleAnimation(EnterOffset, 0, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        rise.Completed += (_, _) =>
+        {
+            _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
+            _panelShift.Y = 0;
+        };
+
+        BeginAnimation(OpacityProperty, fade);
+        _panelShift.BeginAnimation(TranslateTransform.YProperty, rise);
+    }
+
+    private void RefreshEntries()
+    {
+        foreach (var entry in _store.Entries)
+        {
+            entry.InvalidatePreviewCache();
+        }
+
+        _view.Refresh();
+        UpdateStatus();
+        RefreshFileStatesInBackground();
+    }
+
+    /// <summary>
+    /// 后台预热缩略图：面板打开时在后台全部解好，
+    /// 切换分类和滚动时界面线程就不用现解码，不会卡顿。
+    /// </summary>
+    private void PrewarmThumbnails()
+    {
+        var paths = new List<string>();
+        foreach (var entry in _store.Entries)
+        {
+            if (entry.IsDeleted)
+            {
+                continue;
+            }
+
+            var name = entry.Blob ?? entry.Preview;
+            if (name is not null)
+            {
+                paths.Add(Path.Combine(AppPaths.ThumbsDir, name));
+            }
+        }
+
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(() => ThumbnailConverter.Prewarm(paths));
+    }
+
+    /// <summary>
+    /// 源文件是否还在、是不是文件夹，都需要磁盘探测，放到后台做：
+    /// 指向移动硬盘或离线网络位置的记录不会再让面板打开时卡住。
+    /// </summary>
+    private void RefreshFileStatesInBackground()
+    {
+        if (_fileStateRunning)
+        {
+            return;
+        }
+
+        var targets = _store.Entries.Where(entry => entry.HasFiles).ToArray();
+        if (targets.Length == 0)
+        {
+            return;
+        }
+
+        _fileStateRunning = true;
+        _ = Task.Run(() =>
+        {
+            var results = new (ClipboardEntry Entry, int Missing, int Total, int Directories)[targets.Length];
+            try
+            {
+                for (var index = 0; index < targets.Length; index++)
+                {
+                    var (missing, total, directories) = targets[index].InspectFiles();
+                    results[index] = (targets[index], missing, total, directories);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("检查源文件状态失败", ex);
+            }
+
+            try
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _fileStateRunning = false;
+                    if (!IsVisible)
+                    {
+                        return;
+                    }
+
+                    foreach (var (entry, missing, total, directories) in results)
+                    {
+                        entry.ApplyFileState(missing, total, directories);
+                    }
+                }));
+            }
+            catch (Exception ex)
+            {
+                _fileStateRunning = false;
+                Log.Error("回填源文件状态失败", ex);
+            }
+        });
+    }
+
+    /// <summary>
+    /// 交给子窗口：主面板直接收起。
+    /// 面板是置顶窗口，只要它还在屏幕上，用户就会觉得"查看器把主窗口一起绑架置顶"；
+    /// 收起之后子窗口是普通窗口，Z 序完全由用户点击决定。
+    /// </summary>
+    private void HandOffToChild()
+    {
+        StopScrollAnimation();
+        _suppressAutoHide = true;
+        Hide();
+    }
+
+    /// <summary>同一个条目的查看器只保留一个，重复右键时激活已经打开的那个。</summary>
+    private bool TryActivateChild(string key)
+    {
+        if (_childWindows.TryGetValue(key, out var existing) && existing.IsVisible)
+        {
+            existing.Activate();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void RegisterChild(string key, Window window)
+    {
+        _childWindows[key] = window;
+        window.Closed += (_, _) =>
+        {
+            if (_childWindows.TryGetValue(key, out var tracked) && ReferenceEquals(tracked, window))
+            {
+                _childWindows.Remove(key);
+            }
+
+            _suppressAutoHide = false;
+        };
+    }
+
+    private void FocusList()
+    {
+        if (EntryList.Items.Count > 0 && EntryList.SelectedIndex < 0)
+        {
+            EntryList.SelectedIndex = 0;
+        }
+
+        EntryList.Focus();
+    }
+
+    private bool FilterEntry(object item)
+    {
+        if (item is not ClipboardEntry entry)
+        {
+            return false;
+        }
+
+        // 回收站与主列表互斥：回收站只显示已删除的条目。
+        if (_kindFilter == "trash")
+        {
+            return entry.IsDeleted && MatchesSearch(entry);
+        }
+
+        if (entry.IsDeleted)
+        {
+            return false;
+        }
+
+        switch (_kindFilter)
+        {
+            case "text" when entry.Kind is not (EntryKind.Text or EntryKind.RichText):
+                return false;
+            case "image" when !entry.IsImageLike:
+                return false;
+            case "files" when entry.Kind != EntryKind.Files:
+                return false;
+            case "pinned" when !entry.IsPinned:
+                return false;
+        }
+
+        return MatchesSearch(entry);
+    }
+
+    private bool MatchesSearch(ClipboardEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(_searchText))
+        {
+            return true;
+        }
+
+        var query = _searchText.Trim();
+        if (entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            entry.Subtitle.Contains(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // 超长文本只匹配标题与预览，避免每次按键都全文扫描。
+        if (entry.Text is { Length: <= 50000 } text && text.Contains(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return entry.Files is not null &&
+               entry.Files.Any(path => path.Contains(query, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void UpdateStatus()
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        var shown = 0;
+        var blobBytes = 0L;
+        foreach (var entry in _store.Entries)
+        {
+            if (FilterEntry(entry))
+            {
+                shown++;
+            }
+
+            if (entry.Kind == EntryKind.Image && entry.Blob is not null)
+            {
+                blobBytes += entry.Bytes;
+            }
+        }
+
+        CountText.Text = _kindFilter switch
+        {
+            "trash" => $"回收站 {shown} 项",
+            "all" => $"{shown} 项",
+            _ => $"{shown} / {_store.ActiveCount} 项"
+        };
+
+        EmptyHint.Text = _kindFilter == "trash"
+            ? "回收站是空的"
+            : _store.ActiveCount == 0
+                ? "还没有历史记录，复制点什么试试"
+                : "没有匹配的记录";
+        EmptyHint.Visibility = shown == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!_toastTimer.IsEnabled)
+        {
+            StatusText.Text = $"图片缓存 {ClipboardEntry.FormatBytes(blobBytes)}";
+        }
+    }
+
+    private void ShowToast(string message, bool isError = false)
+    {
+        StatusText.Text = message;
+        StatusText.SetResourceReference(TextBlock.ForegroundProperty, isError ? "DangerBrush" : "TextSecondaryBrush");
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    private void CopyEntry(ClipboardEntry entry)
+    {
+        if (!ClipboardWriter.Put(entry, out var message))
+        {
+            ShowToast(message, true);
+            return;
+        }
+
+        Log.Info($"已写回剪切板：{entry.Title}");
+        HideAnimated();
+    }
+
+    /// <summary>
+    /// 单击/回车：写入剪切板后隐藏面板，把焦点还给原窗口并自动粘贴一次。
+    /// 目标窗口不可用时退化为"只复制"，不会把按键发到别处。
+    /// </summary>
+    private void PasteEntry(ClipboardEntry entry)
+    {
+        if (!ClipboardWriter.Put(entry, out var message))
+        {
+            ShowToast(message, true);
+            return;
+        }
+
+        Log.Info($"已写回剪切板：{entry.Title}");
+
+        var target = _targetWindow;
+        if (!InputSender.IsUsableTarget(target))
+        {
+            // 没有可粘贴的目标（例如从托盘点开），保持原来的滑出退场。
+            HideAnimated();
+            return;
+        }
+
+        // 立即隐藏，让系统尽快把焦点交还给目标窗口；此时不做退场动画以免拖慢粘贴。
+        SuppressAndHide();
+        var title = entry.Title;
+        Task.Run(() => PasteInto(target, title));
+    }
+
+    /// <summary>后台线程：确认焦点确实回到目标窗口之后再发 Ctrl+V。</summary>
+    private static void PasteInto(IntPtr target, string title)
+    {
+        try
+        {
+            if (!InputSender.Activate(target))
+            {
+                Log.Warn($"自动粘贴跳过，无法激活目标窗口：{title}");
+                return;
+            }
+
+            // 焦点切换需要一点时间，轮询等待而不是盲等。
+            var deadline = Environment.TickCount64 + 500;
+            while (Environment.TickCount64 < deadline)
+            {
+                if (InputSender.IsForeground(target))
+                {
+                    Thread.Sleep(20);
+                    if (InputSender.SendPaste())
+                    {
+                        Log.Info($"已自动粘贴：{title}");
+                    }
+                    else
+                    {
+                        Log.Warn($"自动粘贴失败，按键未发送：{title}");
+                    }
+
+                    return;
+                }
+
+                Thread.Sleep(15);
+            }
+
+            Log.Warn($"自动粘贴跳过，目标窗口未取得焦点：{title}");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("自动粘贴异常", ex);
+        }
+    }
+
+    private void SuppressAndHide()
+    {
+        StopScrollAnimation();
+        _isHiding = false;
+        BeginAnimation(LeftProperty, null);
+        BeginAnimation(OpacityProperty, null);
+        Hide();
+    }
+
+    /// <summary>由 App 在每次打开面板前告知：粘贴要把焦点还给哪个窗口。</summary>
+    public void SetTargetWindow(IntPtr hwnd) => _targetWindow = hwnd;
+
+    /// <summary>每次打开面板都回到"只露搜索图标"的初始状态。</summary>
+    private void ResetSearch()
+    {
+        _searchExpanded = false;
+
+        SearchHost.BeginAnimation(WidthProperty, null);
+        SearchHost.Width = SearchCollapsedWidth;
+        SearchInputArea.BeginAnimation(OpacityProperty, null);
+        SearchInputArea.Opacity = 0;
+
+        if (!string.IsNullOrEmpty(SearchBox.Text))
+        {
+            SearchBox.Text = string.Empty;
+        }
+
+        ClearSearchButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void SearchToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_searchExpanded)
+        {
+            CollapseSearch();
+        }
+        else
+        {
+            ExpandSearch();
+        }
+    }
+
+    private void ExpandSearch()
+    {
+        if (_searchExpanded)
+        {
+            SearchBox.Focus();
+            return;
+        }
+
+        _searchExpanded = true;
+        AnimateSearchWidth(SearchExpandedWidth, () => SearchBox.Focus());
+        FadeSearchInput(1);
+    }
+
+    private void CollapseSearch()
+    {
+        if (!_searchExpanded)
+        {
+            return;
+        }
+
+        _searchExpanded = false;
+
+        // 收起时一并清空，避免出现"看不见输入框但列表仍在过滤"的困惑。
+        if (!string.IsNullOrEmpty(SearchBox.Text))
+        {
+            SearchBox.Text = string.Empty;
+        }
+
+        FadeSearchInput(0);
+        AnimateSearchWidth(SearchCollapsedWidth, null);
+        FocusList();
+    }
+
+    /// <summary>宽度动画结束后务必清掉动画并落到目标值，否则后续状态会读到动画中间值。</summary>
+    private void AnimateSearchWidth(double target, Action? onCompleted)
+    {
+        var animation = new DoubleAnimation(target, TimeSpan.FromMilliseconds(220))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+
+        animation.Completed += (_, _) =>
+        {
+            SearchHost.BeginAnimation(WidthProperty, null);
+            SearchHost.Width = target;
+            onCompleted?.Invoke();
+        };
+
+        SearchHost.BeginAnimation(WidthProperty, animation);
+    }
+
+    private void FadeSearchInput(double target)
+    {
+        var animation = new DoubleAnimation(target, TimeSpan.FromMilliseconds(target > 0 ? 170 : 90))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+
+        animation.Completed += (_, _) =>
+        {
+            SearchInputArea.BeginAnimation(OpacityProperty, null);
+            SearchInputArea.Opacity = target;
+        };
+
+        SearchInputArea.BeginAnimation(OpacityProperty, animation);
+    }
+
+    private void CopyPlainText(ClipboardEntry entry)
+    {
+        if (!ClipboardWriter.PutPlainText(entry, out var message))
+        {
+            ShowToast(message, true);
+            return;
+        }
+
+        Log.Info($"已写回纯文本：{entry.Title}");
+        HideAnimated();
+    }
+
+    private void DeleteEntry(ClipboardEntry entry)
+    {
+        _store.Remove(entry);
+        ShowToast("已移入回收站 · Ctrl+Z 可撤销");
+    }
+
+    private void UndoDelete()
+    {
+        ShowToast(_store.UndoLastDelete() ? "已从回收站撤销一条" : "回收站里没有可撤销的记录");
+    }
+
+    private void TogglePin(ClipboardEntry entry)
+    {
+        _store.TogglePin(entry);
+        EntryList.SelectedItem = entry;
+        EntryList.ScrollIntoView(entry);
+    }
+
+    private void SaveImage(ClipboardEntry entry)
+    {
+        if (entry.BlobFullPath is not { } blob)
+        {
+            return;
+        }
+
+        // 打开对话框期间不要因为失焦而自动收起面板。
+        _suppressAutoHide = true;
+        try
+        {
+            var name = $"MaiCopy-{entry.CreatedUtc.ToLocalTime():yyyyMMdd-HHmmss}.png";
+            if (SafeFile.SavePngWithDialog(this, blob, name))
+            {
+                ShowToast("已保存");
+            }
+        }
+        finally
+        {
+            _suppressAutoHide = false;
+        }
+    }
+
+    /// <summary>
+    /// 把文件类条目里仍然存在的文件复制到用户亲自选定的文件夹。
+    /// 只复制、不移动，同名文件绝不覆盖。
+    /// </summary>
+    private async void SaveFiles(ClipboardEntry entry)
+    {
+        var all = entry.Files ?? new List<string>();
+        var sources = all.Where(File.Exists).ToList();
+        if (sources.Count == 0)
+        {
+            ShowToast("没有可保存的文件（文件夹或已不存在的项不会复制）", true);
+            return;
+        }
+
+        _suppressAutoHide = true;
+        try
+        {
+            // 选目录必须在界面线程；真正的复制放到后台，大文件也不会卡住面板。
+            if (!SafeFile.TryPickFolder(this, out var folder))
+            {
+                return;
+            }
+
+            ShowToast($"正在保存 {sources.Count} 项…");
+            var (copied, failed) = await Task.Run(() => SafeFile.CopyFiles(folder, sources));
+
+            var message = $"已保存 {copied} 项";
+            if (failed > 0)
+            {
+                message += $"，{failed} 项失败";
+            }
+
+            var skipped = all.Count - sources.Count;
+            if (skipped > 0)
+            {
+                message += $"，跳过 {skipped} 项";
+            }
+
+            ShowToast(message, failed > 0);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("另存文件失败", ex);
+            ShowToast("另存失败：" + ex.Message, true);
+        }
+        finally
+        {
+            _suppressAutoHide = false;
+        }
+    }
+
+    private void RevealFiles(ClipboardEntry entry)
+    {
+        var existing = entry.Files?.FirstOrDefault(path => File.Exists(path) || Directory.Exists(path));
+        if (existing is null)
+        {
+            ShowToast("源文件已不存在", true);
+            return;
+        }
+
+        SafeFile.RevealInExplorer(existing);
+    }
+
+    private void ShowEntryMenu(ClipboardEntry entry, FrameworkElement target, PlacementMode placement)
+    {
+        if (IsTrashView)
+        {
+            ShowTrashMenu(entry, target, placement);
+            return;
+        }
+
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("ContextMenuStyle"),
+            PlacementTarget = target,
+            Placement = placement,
+            DataContext = entry
+        };
+
+        menu.Items.Add(CreateMenuItem("复制", () => CopyEntry(entry)));
+
+        if (entry.Kind == EntryKind.RichText)
+        {
+            menu.Items.Add(CreateMenuItem("复制为纯文本", () => CopyPlainText(entry)));
+        }
+
+        if (entry.Kind is EntryKind.Text or EntryKind.RichText)
+        {
+            menu.Items.Add(CreateMenuItem("展开文本…", () => ShowTextWindow(entry)));
+        }
+
+        if (entry.HasFiles)
+        {
+            // 图片文件和普通文件共用同一套路径操作，区别只在文案。
+            var label = entry.ItemCount > 1 ? "打开第一个" : "打开";
+            menu.Items.Add(CreateMenuItem(label, () => OpenEntry(entry)));
+            menu.Items.Add(CreateMenuItem("缩略图预览…", () => ShowGallery(entry)));
+        }
+        else if (entry.Kind == EntryKind.Image)
+        {
+            menu.Items.Add(CreateMenuItem("打开", () => OpenEntry(entry)));
+        }
+
+        menu.Items.Add(CreateMenuItem(entry.IsPinned ? "取消置顶" : "置顶", () => TogglePin(entry)));
+
+        if (entry.Kind == EntryKind.Image && entry.Blob is not null)
+        {
+            menu.Items.Add(CreateMenuItem("另存为…", () => SaveImage(entry)));
+        }
+
+        if (entry.HasFiles)
+        {
+            menu.Items.Add(CreateMenuItem("另存为…", () => SaveFiles(entry)));
+            menu.Items.Add(CreateMenuItem("在资源管理器中显示", () => RevealFiles(entry)));
+        }
+
+        menu.Items.Add(new Separator());
+        menu.Items.Add(CreateMenuItem("移入回收站", () => DeleteEntry(entry)));
+        menu.IsOpen = true;
+    }
+
+    /// <summary>用系统默认关联程序打开图片缓存或文件；不做任何复制或移动。</summary>
+    private void OpenEntry(ClipboardEntry entry)
+    {
+        var path = entry.HasFiles
+            ? entry.Files!.FirstOrDefault(item => File.Exists(item) || Directory.Exists(item))
+            : entry.BlobFullPath;
+
+        if (string.IsNullOrEmpty(path) || (!File.Exists(path) && !Directory.Exists(path)))
+        {
+            ShowToast("文件已不存在", true);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            Log.Info($"已用系统默认方式打开：{path}");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("打开文件失败", ex);
+            ShowToast("打开失败：" + ex.Message, true);
+        }
+    }
+
+    /// <summary>弹出可拉伸的文本查看器，显示完整内容。</summary>
+    private void ShowTextWindow(ClipboardEntry entry)
+    {
+        if (string.IsNullOrEmpty(entry.Text))
+        {
+            return;
+        }
+
+        var key = "text:" + entry.Id;
+        if (TryActivateChild(key))
+        {
+            return;
+        }
+
+        var window = new TextWindow(entry.Title, entry.Text)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+
+        RegisterChild(key, window);
+
+        // 先拿到句柄摆到主窗口右侧再显示，避免窗口先出现在别处再跳过来。
+        var handle = new WindowInteropHelper(window).EnsureHandle();
+        ScreenPlacement.PlaceRightOf(handle, new WindowInteropHelper(this).Handle, 6);
+        ScreenPlacement.MakeNonTopmost(handle);
+
+        HandOffToChild();
+        window.Show();
+
+        // Show 之后 WPF 会重新调整一次 Z 序，这里再取消一次置顶，确保它只是普通窗口。
+        ScreenPlacement.MakeNonTopmost(handle);
+        window.Activate();
+    }
+
+    /// <summary>弹出缩略图预览窗口：默认只加载前一批，点省略号继续往下加载。</summary>
+    private void ShowGallery(ClipboardEntry entry)
+    {
+        if (!entry.HasFiles)
+        {
+            return;
+        }
+
+        var key = "gallery:" + entry.Id;
+        if (TryActivateChild(key))
+        {
+            return;
+        }
+
+        var window = new GalleryWindow(entry, _store.Settings.PreviewBatchSize)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+
+        RegisterChild(key, window);
+
+        var handle = new WindowInteropHelper(window).EnsureHandle();
+        ScreenPlacement.PlaceRightOf(handle, new WindowInteropHelper(this).Handle, 6);
+
+        HandOffToChild();
+        window.Show();
+        ScreenPlacement.MakeNonTopmost(handle);
+        window.Activate();
+    }
+
+    private void Settings_Click(object sender, RoutedEventArgs e)
+    {
+        if (Application.Current is not App app)
+        {
+            return;
+        }
+
+        // 已经打开时只把设置窗口拉到前面，面板保持不动。
+        if (app.HasSettingsWindow)
+        {
+            app.ShowSettings();
+            return;
+        }
+
+        HandOffToChild();
+        app.ShowSettings(() => _suppressAutoHide = false);
+    }
+
+    /// <summary>回收站里的卡片只提供"恢复 / 彻底删除"两个动作。</summary>
+    private void ShowTrashMenu(ClipboardEntry entry, FrameworkElement target, PlacementMode placement)
+    {
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("ContextMenuStyle"),
+            PlacementTarget = target,
+            Placement = placement,
+            DataContext = entry
+        };
+
+        menu.Items.Add(CreateMenuItem("恢复", () => RestoreEntry(entry)));
+        menu.Items.Add(CreateMenuItem("彻底删除", () => PurgeEntry(entry)));
+        menu.IsOpen = true;
+    }
+
+    private void RestoreEntry(ClipboardEntry entry)
+    {
+        _store.Restore(entry);
+        ShowToast("已恢复到历史记录");
+    }
+
+    private void PurgeEntry(ClipboardEntry entry)
+    {
+        _store.Purge(entry);
+        ShowToast("已彻底删除");
+    }
+
+    private MenuItem CreateMenuItem(string header, Action action)
+    {
+        var item = new MenuItem
+        {
+            Header = header,
+            Style = (Style)FindResource("MenuItemStyle")
+        };
+
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private void MoveSelection(int delta)
+    {
+        var count = EntryList.Items.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        var index = EntryList.SelectedIndex < 0
+            ? 0
+            : Math.Clamp(EntryList.SelectedIndex + delta, 0, count - 1);
+
+        EntryList.SelectedIndex = index;
+        EntryList.ScrollIntoView(EntryList.Items[index]);
+    }
+
+    /// <summary>滚轮每一格滚动的像素数。</summary>
+    private const double WheelStep = 110;
+
+    /// <summary>一次滚动的缓动时长。</summary>
+    private const int ScrollDurationMs = 160;
+
+    /// <summary>
+    /// 滚轮平滑滚动：接管默认的整格跳动，用固定间隔的定时器把位置缓动到目标值。
+    /// 不能用 CompositionTarget.Rendering：在渲染回调里改滚动位置会再触发一轮渲染，
+    /// 实测一次滚动会多跑上千次渲染回调，白白吃掉 CPU。
+    /// </summary>
+    private void EntryList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var viewer = FindListScrollViewer();
+        if (viewer is null || viewer.ScrollableHeight <= 0)
+        {
+            return;
+        }
+
+        if (!_scrollAnimating)
+        {
+            _scrollCurrent = viewer.VerticalOffset;
+            _scrollTarget = _scrollCurrent;
+            _scrollAnimating = true;
+            _scrollTimer.Start();
+        }
+
+        _scrollFrom = _scrollCurrent;
+        _scrollStartTicks = Stopwatch.GetTimestamp();
+        _scrollTarget = Math.Clamp(_scrollTarget - e.Delta / 120.0 * WheelStep, 0, viewer.ScrollableHeight);
+        e.Handled = true;
+    }
+
+    private void OnScrollTick(object? sender, EventArgs e)
+    {
+        var viewer = _listScroll;
+        if (viewer is null)
+        {
+            StopScrollAnimation();
+            return;
+        }
+
+        var elapsedMs = (Stopwatch.GetTimestamp() - _scrollStartTicks) * 1000.0 / Stopwatch.Frequency;
+        var progress = Math.Clamp(elapsedMs / ScrollDurationMs, 0, 1);
+        var eased = 1 - Math.Pow(1 - progress, 3);
+        _scrollCurrent = _scrollFrom + (_scrollTarget - _scrollFrom) * eased;
+        viewer.ScrollToVerticalOffset(_scrollCurrent);
+
+        if (progress >= 1)
+        {
+            StopScrollAnimation();
+        }
+    }
+
+    private void StopScrollAnimation()
+    {
+        _scrollAnimating = false;
+        _scrollTimer.Stop();
+    }
+
+    private ScrollViewer? FindListScrollViewer()
+    {
+        if (_listScroll is not null)
+        {
+            return _listScroll;
+        }
+
+        _listScroll = FindVisualChild<ScrollViewer>(EntryList);
+        return _listScroll;
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(parent);
+        for (var index = 0; index < count; index++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is T typed)
+            {
+                return typed;
+            }
+
+            var found = FindVisualChild<T>(child);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 判断点击源是否落在按钮上。
+    /// 注意：点卡片文字时 OriginalSource 是 Run，而 Run 属于 FrameworkContentElement，
+    /// 不是 Visual，直接交给 VisualTreeHelper 会抛 InvalidOperationException。
+    /// </summary>
+    private static bool IsInsideButton(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is Button)
+            {
+                return true;
+            }
+
+            if (source is FrameworkContentElement content)
+            {
+                // Run / Paragraph 等文本元素走逻辑树向上，最终会到 TextBlock 这个 Visual。
+                source = content.Parent;
+                continue;
+            }
+
+            if (source is not Visual)
+            {
+                source = LogicalTreeHelper.GetParent(source);
+                continue;
+            }
+
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return false;
+    }
+
+    private void Window_Deactivated(object sender, EventArgs e)
+    {
+        if (!_suppressAutoHide)
+        {
+            HideAnimated();
+        }
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var inSearch = SearchBox.IsKeyboardFocusWithin;
+        var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+
+        switch (e.Key)
+        {
+            case Key.Escape:
+                if (ConfirmOverlay.Visibility == Visibility.Visible)
+                {
+                    ConfirmOverlay.Visibility = Visibility.Collapsed;
+                }
+                else if (_searchExpanded)
+                {
+                    // 搜索展开时，Esc 先收起搜索，再按一次才关闭面板。
+                    CollapseSearch();
+                }
+                else
+                {
+                    HideAnimated();
+                }
+
+                e.Handled = true;
+                return;
+
+            case Key.Enter:
+                if (EntryList.SelectedItem is ClipboardEntry selected)
+                {
+                    ActivateEntry(selected);
+                }
+
+                e.Handled = true;
+                return;
+
+            case Key.Up:
+                MoveSelection(-1);
+                e.Handled = true;
+                return;
+
+            case Key.Down:
+                MoveSelection(1);
+                e.Handled = true;
+                return;
+
+            case Key.F when control:
+                ExpandSearch();
+                e.Handled = true;
+                return;
+
+            case Key.Z when control:
+                UndoDelete();
+                e.Handled = true;
+                return;
+        }
+
+        // 搜索框里的 Delete 和数字键交给文本框自己处理。
+        if (inSearch)
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.Delete:
+                if (EntryList.SelectedItem is ClipboardEntry entry)
+                {
+                    DeleteEntry(entry);
+                }
+
+                e.Handled = true;
+                break;
+
+            case >= Key.D1 and <= Key.D9:
+                CopyByIndex(e.Key - Key.D1);
+                e.Handled = true;
+                break;
+
+            case >= Key.NumPad1 and <= Key.NumPad9:
+                CopyByIndex(e.Key - Key.NumPad1);
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void CopyByIndex(int index)
+    {
+        if (index >= 0 && index < EntryList.Items.Count && EntryList.Items[index] is ClipboardEntry entry)
+        {
+            ActivateEntry(entry);
+        }
+    }
+
+    /// <summary>主列表是粘贴，回收站里则是恢复。</summary>
+    private void ActivateEntry(ClipboardEntry entry)
+    {
+        if (IsTrashView)
+        {
+            RestoreEntry(entry);
+            return;
+        }
+
+        PasteEntry(entry);
+    }
+
+    private void Card_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || IsInsideButton(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: ClipboardEntry entry })
+        {
+            ActivateEntry(entry);
+        }
+    }
+
+    private void Card_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ClipboardEntry entry } element)
+        {
+            ShowEntryMenu(entry, element, PlacementMode.Mouse);
+        }
+    }
+
+    private void PinButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ClipboardEntry entry })
+        {
+            TogglePin(entry);
+        }
+    }
+
+    private void MoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ClipboardEntry entry } element)
+        {
+            ShowEntryMenu(entry, element, PlacementMode.Bottom);
+        }
+    }
+
+    private void ClearAll_Click(object sender, RoutedEventArgs e) => RequestClear();
+
+    private void CancelClear_Click(object sender, RoutedEventArgs e) =>
+        ConfirmOverlay.Visibility = Visibility.Collapsed;
+
+    private void ConfirmClear_Click(object sender, RoutedEventArgs e)
+    {
+        ConfirmOverlay.Visibility = Visibility.Collapsed;
+
+        if (IsTrashView)
+        {
+            var purged = _store.PurgeAllDeleted();
+            ShowToast(purged == 0 ? "回收站已经是空的" : $"已彻底删除 {purged} 条");
+            return;
+        }
+
+        var count = _store.ClearUnpinned();
+        ShowToast(count == 0 ? "没有可清空的未置顶条目" : $"已移入回收站 {count} 条 · Ctrl+Z 可撤销");
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => HideAnimated();
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _searchText = SearchBox.Text;
+        ClearSearchButton.Visibility = string.IsNullOrEmpty(_searchText) ? Visibility.Collapsed : Visibility.Visible;
+
+        if (!_ready)
+        {
+            return;
+        }
+
+        _view.Refresh();
+        UpdateStatus();
+        if (EntryList.Items.Count > 0)
+        {
+            EntryList.SelectedIndex = 0;
+        }
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Text = string.Empty;
+        SearchBox.Focus();
+    }
+
+    private void FilterTab_Checked(object sender, RoutedEventArgs e)
+    {
+        // 即使界面还没准备好也要记下当前页签，面板显示时指示条才知道该放在哪。
+        if (sender is RadioButton tab)
+        {
+            _currentTab = tab;
+        }
+
+        if (!_ready || sender is not RadioButton { Tag: string tag })
+        {
+            return;
+        }
+
+        _kindFilter = tag;
+        IsTrashView = tag == "trash";
+
+        // 先切内容再动指示条：内容重建本身是同步的，指示条动画由合成线程继续跑，
+        // 不会出现"指示条先动、内容半秒后才换"的割裂感。
+        ApplyFilterChange();
+        UpdateTabIndicator(true);
+
+        if (EntryList.Items.Count > 0)
+        {
+            EntryList.SelectedIndex = 0;
+        }
+    }
+
+    private void ApplyFilterChange()
+    {
+        StopScrollAnimation();
+        var started = Stopwatch.GetTimestamp();
+
+        // 回收站按移入时间倒序，其他视图沿用集合本身的置顶+时间顺序。
+        _view.SortDescriptions.Clear();
+        if (IsTrashView)
+        {
+            _view.SortDescriptions.Add(
+                new SortDescription(nameof(ClipboardEntry.DeletedUtc), ListSortDirection.Descending));
+        }
+
+        _view.Refresh();
+        UpdateStatus();
+
+        // 切换分类超过一帧（约 16ms）就记一笔，便于定位卡顿到底来自数据还是渲染。
+        var elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+        if (elapsedMs > 16)
+        {
+            Log.Warn($"切换分类耗时 {elapsedMs:0.0} ms（{_kindFilter}，{_store.Entries.Count} 条）");
+        }
+    }
+
+    /// <summary>
+    /// 把选中指示条移动到当前页签下方。
+    /// 用 RenderTransform 做位移，不改动布局，动画跑在合成线程上所以比较顺。
+    /// </summary>
+    private void UpdateTabIndicator(bool animate)
+    {
+        var tab = _currentTab;
+        if (tab is null)
+        {
+            return;
+        }
+
+        // 面板第一次显示时标签可能还没完成布局，等布局后再算。
+        // 用标记去重，避免窗口隐藏期间反复排队。
+        if (tab.ActualWidth <= 0)
+        {
+            if (!_indicatorPending)
+            {
+                _indicatorPending = true;
+                Dispatcher.BeginInvoke(
+                    DispatcherPriority.Loaded,
+                    new Action(() =>
+                    {
+                        _indicatorPending = false;
+                        UpdateTabIndicator(animate);
+                    }));
+            }
+
+            return;
+        }
+
+        double target;
+        try
+        {
+            var origin = tab.TransformToAncestor(TabHost).Transform(new Point(0, 0));
+            target = origin.X + (tab.ActualWidth - IndicatorWidth) / 2;
+        }
+        catch (InvalidOperationException)
+        {
+            // 标签尚未接入视觉树时拿不到变换关系，等下一轮布局再试。
+            return;
+        }
+
+        TabIndicatorShift.BeginAnimation(TranslateTransform.XProperty, null);
+
+        if (!animate)
+        {
+            TabIndicatorShift.X = target;
+            return;
+        }
+
+        var animation = new DoubleAnimation(TabIndicatorShift.X, target, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+
+        animation.Completed += (_, _) =>
+        {
+            TabIndicatorShift.BeginAnimation(TranslateTransform.XProperty, null);
+            TabIndicatorShift.X = target;
+        };
+
+        TabIndicatorShift.BeginAnimation(TranslateTransform.XProperty, animation);
+    }
+
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        try
+        {
+            DragMove();
+        }
+        catch
+        {
+            // 鼠标已经松开时 DragMove 会抛异常，忽略即可。
+        }
+    }
+}

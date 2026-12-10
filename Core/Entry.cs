@@ -1,0 +1,593 @@
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
+
+namespace MaiCopy.Core;
+
+public enum EntryKind
+{
+    Text,
+    RichText,
+
+    /// <summary>剪贴板里的位图，缓存成 PNG，不带源文件路径。</summary>
+    Image,
+
+    /// <summary>从资源管理器复制的图片文件（一张或多张），带源文件路径，归入图片分类。</summary>
+    Images,
+
+    /// <summary>从资源管理器复制的非图片文件或文件夹，带源文件路径，归入文件分类。</summary>
+    Files
+}
+
+/// <summary>系统图标请求：路径加已知的目录标记（null 表示还不确定，转换器按需查磁盘）。</summary>
+public sealed record FileIconRequest(string Path, bool? IsDirectory);
+
+/// <summary>
+/// 一条剪切板历史。除 <see cref="IsPinned"/> 外字段在创建后不再变化。
+/// 文件类条目只保存路径引用，绝不复制、移动或删除用户文件本身。
+/// </summary>
+public sealed class ClipboardEntry : INotifyPropertyChanged
+{
+    private bool _isPinned;
+    private bool _isDeleted;
+    private int _missingFiles;
+    private int _filesTotal;
+    private int _directoryCount;
+    private string? _previewPathCache;
+    private bool _previewPathResolved;
+    private string? _titleCache;
+    private bool _titleResolved;
+    private string? _subtitleCache;
+    private bool _subtitleResolved;
+    private string? _tooltipCache;
+    private bool _tooltipResolved;
+    private string? _filesTooltipCache;
+    private bool _filesTooltipResolved;
+
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+
+    public EntryKind Kind { get; set; }
+
+    /// <summary>最近一次复制到剪切板的时间（UTC），也是排序依据。</summary>
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+
+    public bool IsPinned
+    {
+        get => _isPinned;
+        set
+        {
+            if (_isPinned == value)
+            {
+                return;
+            }
+
+            _isPinned = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>是否已移入回收站。回收站条目仍保存在索引里，可随时恢复。</summary>
+    public bool IsDeleted
+    {
+        get => _isDeleted;
+        set
+        {
+            if (_isDeleted == value)
+            {
+                return;
+            }
+
+            _isDeleted = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>移入回收站的时间，回收站按它倒序排列。</summary>
+    public DateTime? DeletedUtc { get; set; }
+
+    /// <summary>内容指纹，用于去重。</summary>
+    public string Hash { get; set; } = string.Empty;
+
+    public string? Text { get; set; }
+
+    public string? Rtf { get; set; }
+
+    public string? Html { get; set; }
+
+    /// <summary>图片缓存文件名（位于 data/blobs 下），仅图片条目有值。</summary>
+    public string? Blob { get; set; }
+
+    public int Width { get; set; }
+
+    public int Height { get; set; }
+
+    /// <summary>图片条目为缓存文件字节数，文本条目为 UTF-8 字节数。</summary>
+    public long Bytes { get; set; }
+
+    public List<string>? Files { get; set; }
+
+    /// <summary>
+    /// 文件类条目的预览缩略图文件名（位于 data/thumbs 下）。
+    /// 取第一个能出缩略图的文件生成，为 null 时界面回退显示系统图标。
+    /// </summary>
+    public string? Preview { get; set; }
+
+    /// <summary>是否带源文件路径。图片文件条目与文件条目共用同一套路径逻辑。</summary>
+    [JsonIgnore]
+    public bool HasFiles => Files is { Count: > 0 };
+
+    /// <summary>带路径的条目数量，位图条目没有路径所以是 0。</summary>
+    [JsonIgnore]
+    public int ItemCount => Files?.Count ?? 0;
+
+    /// <summary>一次复制了多项时，卡片角标要显示数量。</summary>
+    [JsonIgnore]
+    public bool HasMultiple => ItemCount > 1;
+
+    [JsonIgnore]
+    public string CountBadge => ItemCount switch
+    {
+        <= 1 => string.Empty,
+        > 99 => "99+",
+        _ => ItemCount.ToString()
+    };
+
+    /// <summary>是否属于图片分类（剪贴板位图与图片文件都算）。</summary>
+    [JsonIgnore]
+    public bool IsImageLike => Kind is EntryKind.Image or EntryKind.Images;
+
+    /// <summary>后台检查后才知道是不是全是文件夹，分类仍然留在文件页签。</summary>
+    [JsonIgnore]
+    private bool AllDirectories => _filesTotal > 0 && _directoryCount == _filesTotal;
+
+    [JsonIgnore]
+    private bool AllFiles => _filesTotal > 0 && _directoryCount == 0;
+
+    [JsonIgnore]
+    public string Title
+    {
+        get
+        {
+            if (_titleResolved)
+            {
+                return _titleCache!;
+            }
+
+            _titleCache = BuildTitle();
+            _titleResolved = true;
+            return _titleCache;
+        }
+    }
+
+    private string BuildTitle()
+    {
+        switch (Kind)
+        {
+            case EntryKind.Image:
+                return Width > 0 && Height > 0 ? $"图片 {Width} × {Height}" : "图片";
+            case EntryKind.Images:
+            case EntryKind.Files:
+                if (!HasFiles)
+                {
+                    return Kind == EntryKind.Images ? "图片" : "文件";
+                }
+
+                var name = Path.GetFileName(Files![0]);
+                if (string.IsNullOrEmpty(name))
+                {
+                    name = Files[0];
+                }
+
+                if (Files.Count == 1)
+                {
+                    return name;
+                }
+
+                return Kind == EntryKind.Images
+                    ? $"{name} 等 {Files.Count} 张图片"
+                    : $"{name} 等 {Files.Count} 项";
+            default:
+                return FirstLine(Text) ?? "文本";
+        }
+    }
+
+    [JsonIgnore]
+    public string Subtitle
+    {
+        get
+        {
+            if (_subtitleResolved)
+            {
+                return _subtitleCache!;
+            }
+
+            _subtitleCache = BuildSubtitle();
+            _subtitleResolved = true;
+            return _subtitleCache;
+        }
+    }
+
+    private string BuildSubtitle()
+    {
+        switch (Kind)
+        {
+            case EntryKind.Image:
+                return "PNG 图片";
+            case EntryKind.Images:
+            case EntryKind.Files:
+                if (!HasFiles)
+                {
+                    return string.Empty;
+                }
+
+                var directory = Path.GetDirectoryName(Files![0]) ?? string.Empty;
+                return Files.Count > 1 ? $"{directory} 等 {Files.Count} 项" : directory;
+            default:
+                return Flatten(Text);
+        }
+    }
+
+    [JsonIgnore]
+    public string KindText => Kind switch
+    {
+        EntryKind.RichText => "富文本",
+        EntryKind.Image or EntryKind.Images => "图片",
+        EntryKind.Files => _filesTotal <= 0
+            ? "文件"
+            : AllDirectories
+                ? "文件夹"
+                : AllFiles
+                    ? "文件"
+                    : "文件与文件夹",
+        _ => "文本"
+    };
+
+    [JsonIgnore]
+    public string SizeText => Kind switch
+    {
+        EntryKind.Image => FormatBytes(Bytes),
+        EntryKind.Images => ItemCount == 1 ? "1 张图片" : $"{ItemCount} 张图片",
+        EntryKind.Files => AllDirectories
+            ? $"{ItemCount} 个文件夹"
+            : AllFiles
+                ? $"{ItemCount} 个文件"
+                : $"{ItemCount} 项",
+        _ => $"{Text?.Length ?? 0} 字符"
+    };
+
+    [JsonIgnore]
+    public string? BlobFullPath => Blob is null ? null : Path.Combine(AppPaths.BlobsDir, Blob);
+
+    [JsonIgnore]
+    public string? FirstFilePath => Files is { Count: > 0 } ? Files[0] : null;
+
+    /// <summary>卡片左侧要显示的预览图路径；没有可用的预览时为 null。</summary>
+    [JsonIgnore]
+    public string? PreviewPath
+    {
+        get
+        {
+            // 列表滚动时这个属性会被反复读取，缓存结果避免每次都查文件系统。
+            if (_previewPathResolved)
+            {
+                return _previewPathCache;
+            }
+
+            // 位图条目用原图缓存名，带路径的条目用单独的 Preview 名，两者都在 thumbs 目录。
+            var name = Blob ?? Preview;
+            string? result = null;
+            if (name is not null)
+            {
+                var full = Path.Combine(AppPaths.ThumbsDir, name);
+                if (File.Exists(full))
+                {
+                    result = full;
+                }
+            }
+
+            _previewPathCache = result;
+            _previewPathResolved = true;
+            return result;
+        }
+    }
+
+    /// <summary>没有预览图时，带路径的条目回退显示的系统图标请求。</summary>
+    [JsonIgnore]
+    public object? IconRequest
+    {
+        get
+        {
+            if (PreviewPath is not null || !HasFiles)
+            {
+                return null;
+            }
+
+            // 单项条目后台检查完就能确定是不是文件夹，多项混选时不猜，交给转换器按需查磁盘。
+            bool? isDirectory = ItemCount == 1 && _filesTotal == 1 ? _directoryCount == 1 : null;
+            return new FileIconRequest(Files![0], isDirectory);
+        }
+    }
+
+    /// <summary>预览生成完成后更新条目并通知界面。</summary>
+    public void SetPreview(string? preview)
+    {
+        // 即使文件名没变也要让路径缓存失效：缩略图可能被外部删掉后重新生成。
+        Preview = preview;
+        _previewPathCache = null;
+        _previewPathResolved = false;
+        OnPropertyChanged(nameof(Preview));
+        OnPropertyChanged(nameof(PreviewPath));
+        OnPropertyChanged(nameof(IconRequest));
+    }
+
+    /// <summary>让预览路径缓存失效，缩略图被外部删除后不会再继续显示。</summary>
+    public void InvalidatePreviewCache()
+    {
+        _previewPathResolved = false;
+        OnPropertyChanged(nameof(PreviewPath));
+        OnPropertyChanged(nameof(IconRequest));
+    }
+
+    /// <summary>
+    /// 后台线程调用：逐个检查源路径，返回（缺失数，总数，文件夹数）。
+    /// 只读文件系统，不修改任何状态。
+    /// </summary>
+    public (int Missing, int Total, int Directories) InspectFiles()
+    {
+        if (!HasFiles)
+        {
+            return (0, 0, 0);
+        }
+
+        var missing = 0;
+        var directories = 0;
+        foreach (var path in Files!)
+        {
+            if (Directory.Exists(path))
+            {
+                directories++;
+            }
+            else if (!File.Exists(path))
+            {
+                missing++;
+            }
+        }
+
+        return (missing, Files.Count, directories);
+    }
+
+    /// <summary>界面线程调用：应用后台检查的结果，只有变化时才通知界面。</summary>
+    public void ApplyFileState(int missing, int total, int directories)
+    {
+        if (!HasFiles)
+        {
+            return;
+        }
+
+        if (_missingFiles == missing && _filesTotal == total && _directoryCount == directories)
+        {
+            return;
+        }
+
+        _missingFiles = missing;
+        _filesTotal = total;
+        _directoryCount = directories;
+        OnPropertyChanged(nameof(FileStateText));
+        OnPropertyChanged(nameof(KindText));
+        OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(IconRequest));
+    }
+
+    [JsonIgnore]
+    public string FileStateText
+    {
+        get
+        {
+            if (!HasFiles || _filesTotal <= 0 || _missingFiles <= 0)
+            {
+                return string.Empty;
+            }
+
+            return _missingFiles >= _filesTotal
+                ? "源文件已不存在"
+                : $"{_missingFiles} 项已不存在";
+        }
+    }
+
+    /// <summary>悬停提示最多列出 20 项，避免复制上万文件时把提示框撑爆。</summary>
+    private const int TooltipFileLimit = 20;
+    private const int TooltipPathLength = 200;
+
+    [JsonIgnore]
+    public string? FilesTooltip
+    {
+        get
+        {
+            if (_filesTooltipResolved)
+            {
+                return _filesTooltipCache;
+            }
+
+            _filesTooltipCache = BuildFilesTooltip();
+            _filesTooltipResolved = true;
+            return _filesTooltipCache;
+        }
+    }
+
+    private string? BuildFilesTooltip()
+    {
+        if (Files is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var shown = Math.Min(Files.Count, TooltipFileLimit);
+        var builder = new System.Text.StringBuilder();
+        for (var index = 0; index < shown; index++)
+        {
+            var line = Files[index];
+            if (line.Length > TooltipPathLength)
+            {
+                line = line[..TooltipPathLength] + "…";
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(line);
+        }
+
+        if (Files.Count > shown)
+        {
+            builder.Append($"\n…还有 {Files.Count - shown} 项");
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>鼠标悬停时的文本预览：最多 20 行，单行过长也截断。</summary>
+    [JsonIgnore]
+    public string? TextTooltip
+    {
+        get
+        {
+            if (_tooltipResolved)
+            {
+                return _tooltipCache;
+            }
+
+            _tooltipCache = Kind is EntryKind.Text or EntryKind.RichText && !string.IsNullOrEmpty(Text)
+                ? TruncateLines(Text, 20, 400)
+                : null;
+            _tooltipResolved = true;
+            return _tooltipCache;
+        }
+    }
+
+    /// <summary>卡片统一的悬停提示：带路径的条目列路径，文本条目给内容预览。</summary>
+    [JsonIgnore]
+    public string? TooltipText => HasFiles
+        ? FilesTooltip
+        : Kind is EntryKind.Text or EntryKind.RichText
+            ? TextTooltip
+            : null;
+
+    /// <summary>
+    /// 文本摘要最多只看前 2 万字符。剪贴板里可能是几百 KB 的长文，
+    /// 每张卡片都整篇拆分会让列表切换明显变慢。
+    /// </summary>
+    private const int TextScanLimit = 20000;
+
+    /// <summary>截取前若干行用于提示，避免超长内容把 ToolTip 撑爆。</summary>
+    private static string TruncateLines(string text, int maxLines, int maxLineLength)
+    {
+        var truncated = text.Length > TextScanLimit;
+        var sample = truncated ? text[..TextScanLimit] : text;
+        var lines = SplitLines(sample);
+        var builder = new System.Text.StringBuilder();
+
+        for (var index = 0; index < lines.Length && index < maxLines; index++)
+        {
+            var line = lines[index];
+            if (line.Length > maxLineLength)
+            {
+                line = line[..maxLineLength] + "…";
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(line);
+        }
+
+        if (truncated || lines.Length > maxLines)
+        {
+            builder.Append("\n…");
+        }
+
+        return builder.ToString();
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} B";
+        }
+
+        if (bytes < 1024 * 1024)
+        {
+            return $"{bytes / 1024.0:0.#} KB";
+        }
+
+        return $"{bytes / (1024.0 * 1024.0):0.#} MB";
+    }
+
+    /// <summary>取第一行非空内容，逐字符扫描并在 2 万字符处停止，不做整篇拆分。</summary>
+    private static string? FirstLine(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        var limit = Math.Min(text.Length, TextScanLimit);
+        var index = 0;
+        while (index < limit)
+        {
+            var end = index;
+            while (end < limit && text[end] != '\n' && text[end] != '\r')
+            {
+                end++;
+            }
+
+            if (end > index)
+            {
+                var line = text[index..end].Trim();
+                if (line.Length > 0)
+                {
+                    return line.Length > 100 ? line[..100] + "…" : line;
+                }
+            }
+
+            if (end < text.Length && text[end] == '\r' && end + 1 < text.Length && text[end + 1] == '\n')
+            {
+                end++;
+            }
+
+            index = end + 1;
+        }
+
+        return null;
+    }
+
+    private static string Flatten(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        var sample = text.Length > TextScanLimit ? text[..TextScanLimit] : text;
+        var rest = SplitLines(sample)
+            .Skip(1)
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .Select(line => line.Trim());
+
+        var joined = string.Join(" · ", rest);
+        return joined.Length > 160 ? joined[..160] + "…" : joined;
+    }
+
+    private static string[] SplitLines(string text) =>
+        text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
