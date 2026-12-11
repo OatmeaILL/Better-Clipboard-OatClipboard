@@ -18,14 +18,13 @@ Win+V sometimes drops entries for no obvious reason. OatClipboard writes every c
 - Pin, search, filter by type, and a trash you can restore from
 - Click an entry to write it back and paste it into the window you came from
 - Or drag an entry straight into another application
-- Take over Win+V: disable Explorer's own shortcut and open OatClipboard instead
+- Take over Win+V (restarts Explorer once)
 - Light, dark, or follow-system theme
 - Chinese and English interface, switchable in settings
-- Everything lives in `data\` next to the executable
 
 ### Expand files
 
-One entry can hold several files. Open it to paste a single item, use `Ctrl` + click to select several, or drag a box over them. Right-click to paste, save a copy, or remove items from the record. Removing only touches the history entry, not the source files.
+One entry can hold several files. Open it to paste a single item, use `Ctrl` + click to select several, or drag a box over them. Right-click to paste, save a copy, or remove items from the record.
 
 <p align="center">
   <img src="design/demo/gallery-en.png" width="430" alt="Expand files">
@@ -33,7 +32,7 @@ One entry can hold several files. Open it to paste a single item, use `Ctrl` + c
 
 ### Settings
 
-Language, theme, shortcut, run at login, Win+V takeover, batch size, and history cleanup, all in one window.
+Language, theme, shortcut, run at login, Win+V takeover, and history cleanup are all changed here.
 
 <p align="center">
   <img src="design/demo/settings-en.png" width="430" alt="Settings">
@@ -52,7 +51,7 @@ Extract anywhere writable. History lives in `data\` beside the exe, so `C:\Progr
 
 ### Installing the runtime
 
-The small package needs .NET 10 Desktop Runtime.
+The 152 KB package needs the .NET 10 runtime on the machine:
 
 ```powershell
 winget install Microsoft.DotNet.DesktopRuntime.10
@@ -60,17 +59,13 @@ winget install Microsoft.DotNet.DesktopRuntime.10
 
 Or get it from the [.NET 10 downloads](https://dotnet.microsoft.com/download/dotnet/10.0) page — Windows x64, Desktop Runtime.
 
-Run `dotnet --list-runtimes` afterwards and look for `Microsoft.WindowsDesktop.App 10.x`.
-
-Windows ships with .NET Framework 4.8, a separate product line that can't run this app.
-
 ## Build
 
 ```powershell
 dotnet build -c Release
 ```
 
-Output: `bin\Release\net10.0-windows\OatClipboard.exe`
+Output: `bin\Release\net10.0-windows\OatClipboard.exe`. It starts in the tray; `--show` opens the panel on launch.
 
 ### Publishing
 
@@ -86,15 +81,7 @@ dotnet publish -c Release -r win-x64 --self-contained `
 
 Use `-r win-arm64` on ARM devices.
 
-The app itself is 450 KB (159K exe + 198K dll) with no NuGet packages. The extra weight is the .NET runtime and WPF framework, and WPF doesn't support `PublishTrimmed`.
-
-## Run
-
-```powershell
-.\bin\Release\net10.0-windows\OatClipboard.exe --show
-```
-
-`--show` opens the panel on launch. Without it, the app starts in the tray.
+The app itself is 450 KB with no NuGet packages.
 
 ## Data
 
@@ -102,12 +89,8 @@ The app itself is 450 KB (159K exe + 198K dll) with no NuGet packages. The extra
 |---|---|
 | `data\index.json.gz` | history index (gzip) |
 | `data\settings.json` | settings |
-| `data\blobs\` | clipboard image PNGs |
+| `data\blobs\` | clipboard image PNGs, gone for good if deleted |
 | `data\thumbs\` | thumbnails |
 | `data\log.txt` | log, rotates at 2 MB |
 
-## Notes
-
-- Files and folders are stored as paths only. OatClipboard never reads, moves, or deletes your files.
-- Images copied from the clipboard are cached as PNG. Deleting the cache can't be undone.
-- Taking over Win+V restarts Explorer once.
+Files and folders are recorded as paths, not copied. OatClipboard never touches them.
