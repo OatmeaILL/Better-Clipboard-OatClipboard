@@ -29,3 +29,6 @@ design/.shell-tmp*/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Release 产物：放 artifacts/，由 GitHub Release 托管，不进仓库
+artifacts/
