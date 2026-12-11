@@ -55,10 +55,21 @@ dotnet build -c Release
 
 ### 给别的电脑用
 
-上面的构建依赖目标机器装 .NET 10 Desktop Runtime。要做成独立版本：
+| 方式 | 体积 | 目标机要装 .NET |
+|---|---|---|
+| 框架依赖 | **152 KB** | 要 |
+| 自包含单文件 | 67 MB | 不要 |
+
+程序本身只有 450 KB（exe 159K + dll 198K），零 NuGet 依赖。自包含版里 99% 是 .NET 运行时和 WPF 框架，不是程序变胖了——而且 WPF 不支持 `PublishTrimmed`（会破坏 XAML 反射），减不掉。
 
 ```powershell
-dotnet publish -c Release -r win-x64 --self-contained
+# 框架依赖：就四个文件，最小
+dotnet publish -c Release -r win-x64 --self-contained false
+
+# 自包含单文件：一个 exe，双击即用
+dotnet publish -c Release -r win-x64 --self-contained `
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
 ARM 设备把 `win-x64` 换成 `win-arm64`。

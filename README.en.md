@@ -55,10 +55,21 @@ Output: `bin\Release\net10.0-windows\OatClipboard.exe`
 
 ### Running on another PC
 
-The build above needs .NET 10 Desktop Runtime on the target machine. For a standalone build:
+| Option | Size | .NET needed on target |
+|---|---|---|
+| Framework-dependent | **152 KB** | Yes |
+| Self-contained single file | 67 MB | No |
+
+The app itself is 450 KB (159K exe + 198K dll) with zero NuGet packages. 99% of the self-contained build is the .NET runtime and WPF framework — the app didn't get fat. WPF doesn't support `PublishTrimmed` (it breaks XAML reflection), so that weight can't be trimmed away.
 
 ```powershell
-dotnet publish -c Release -r win-x64 --self-contained
+# Framework-dependent: four files, smallest
+dotnet publish -c Release -r win-x64 --self-contained false
+
+# Self-contained single file: one exe, double-click to run
+dotnet publish -c Release -r win-x64 --self-contained `
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
 Use `-r win-arm64` on ARM devices.
