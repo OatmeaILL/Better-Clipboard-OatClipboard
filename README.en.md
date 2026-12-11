@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-A clipboard manager for Windows, built to replace the built-in Win+V. C# / WPF on .NET 10, no third-party dependencies.
+A clipboard manager for Windows that replaces the built-in Win+V. C# / WPF on .NET 10.
 
 <p align="center">
   <img src="design/demo/main-en.png" width="372" alt="Main panel">
@@ -17,14 +17,15 @@ Win+V sometimes drops entries for no obvious reason. OatClipboard writes every c
 - Text, rich text (RTF / HTML), clipboard images, image files, files and folders
 - Pin, search, filter by type, and a trash you can restore from
 - Click an entry to write it back and paste it into the window you came from
-- Optional takeover of Win+V — disables Explorer's own shortcut and opens OatClipboard instead
+- Or drag an entry straight into another application
+- Take over Win+V: disable Explorer's own shortcut and open OatClipboard instead
 - Light, dark, or follow-system theme
 - Chinese and English interface, switchable in settings
 - Everything lives in `data\` next to the executable
 
 ### Expand files
 
-One entry can hold several files. Open it to paste a single item, use `Ctrl` + click to select several, or drag a box over them. Right-click to paste, save a copy, or remove items from the record. Removing only touches the history entry, never the source files.
+One entry can hold several files. Open it to paste a single item, use `Ctrl` + click to select several, or drag a box over them. Right-click to paste, save a copy, or remove items from the record. Removing only touches the history entry, not the source files.
 
 <p align="center">
   <img src="design/demo/gallery-en.png" width="430" alt="Expand files">
@@ -32,7 +33,7 @@ One entry can hold several files. Open it to paste a single item, use `Ctrl` + c
 
 ### Settings
 
-Language, theme, shortcut, run at login, Win+V takeover, batch size, and history cleanup — all in one window.
+Language, theme, shortcut, run at login, Win+V takeover, batch size, and history cleanup, all in one window.
 
 <p align="center">
   <img src="design/demo/settings-en.png" width="430" alt="Settings">
@@ -40,47 +41,28 @@ Language, theme, shortcut, run at login, Win+V takeover, batch size, and history
 
 ## Install
 
-Both packages are **functionally identical**. The only difference is whether the .NET runtime is bundled:
-
-| Download | Size | .NET needed? |
+| Download | Size | Needs .NET 10 |
 |---|---|---|
-| `OatClipboard-0.3.0-win-x64.zip` | 152 KB | Yes, one time |
-| `OatClipboard-0.3.0-win-x64-portable.exe` | 67 MB | No, double-click and go |
+| `OatClipboard-0.3.0-win-x64.zip` | 152 KB | Yes |
+| `OatClipboard-0.3.0-win-x64-portable.exe` | 67 MB | No |
 
-The app itself is 450 KB; 99% of the 67 MB build is the .NET runtime and WPF framework.
+Both packages do the same thing; the 67 MB one bundles the runtime.
 
-### If you take the small package, install the runtime first
+Extract anywhere writable. History lives in `data\` beside the exe, so `C:\Program Files` will fail and the app says so on startup.
 
-You need **.NET 10 Desktop Runtime**. Pick one:
+### Installing the runtime
 
-**1. winget (fastest)**
+The small package needs .NET 10 Desktop Runtime.
 
 ```powershell
 winget install Microsoft.DotNet.DesktopRuntime.10
 ```
 
-**2. Download from Microsoft**
+Or get it from the [.NET 10 downloads](https://dotnet.microsoft.com/download/dotnet/10.0) page — Windows x64, Desktop Runtime.
 
-[.NET 10 downloads](https://dotnet.microsoft.com/download/dotnet/10.0) → choose **Windows x64** → **Desktop Runtime** (not the SDK, and you don't need ASP.NET Core).
+Run `dotnet --list-runtimes` afterwards and look for `Microsoft.WindowsDesktop.App 10.x`.
 
-**3. Verify**
-
-```powershell
-dotnet --list-runtimes
-```
-
-You should see `Microsoft.WindowsDesktop.App 10.x`.
-
-> Windows ships with .NET Framework 4.8, which is a different product and cannot run this app.
-
-### Where to extract
-
-Anywhere **writable**: history lives in `data\` beside the exe. `C:\Program Files` won't work, and the app will tell you on startup.
-
-## Requirements
-
-- Windows 10 or 11 (x64 / ARM64)
-- .NET 10 Desktop Runtime (small package only)
+Windows ships with .NET Framework 4.8, a separate product line that can't run this app.
 
 ## Build
 
@@ -90,26 +72,21 @@ dotnet build -c Release
 
 Output: `bin\Release\net10.0-windows\OatClipboard.exe`
 
-### Running on another PC
-
-| Option | Size | .NET needed on target |
-|---|---|---|
-| Framework-dependent | **152 KB** | Yes |
-| Self-contained single file | 67 MB | No |
-
-The app itself is 450 KB (159K exe + 198K dll) with zero NuGet packages. 99% of the self-contained build is the .NET runtime and WPF framework — the app didn't get fat. WPF doesn't support `PublishTrimmed` (it breaks XAML reflection), so that weight can't be trimmed away.
+### Publishing
 
 ```powershell
-# Framework-dependent: four files, smallest
+# Framework-dependent, 152 KB
 dotnet publish -c Release -r win-x64 --self-contained false
 
-# Self-contained single file: one exe, double-click to run
+# Self-contained single file, 67 MB
 dotnet publish -c Release -r win-x64 --self-contained `
   -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
   -p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
 Use `-r win-arm64` on ARM devices.
+
+The app itself is 450 KB (159K exe + 198K dll) with no NuGet packages. The extra weight is the .NET runtime and WPF framework, and WPF doesn't support `PublishTrimmed`.
 
 ## Run
 
