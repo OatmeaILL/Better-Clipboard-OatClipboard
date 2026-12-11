@@ -38,12 +38,49 @@ Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进�
   <img src="design/demo/settings-zh.png" width="430" alt="设置">
 </p>
 
+## 安装
+
+两个包**功能完全一样**，区别只在于带不带 .NET 运行时：
+
+| 下载 | 体积 | 要装 .NET 吗 |
+|---|---|---|
+| `OatClipboard-0.3.0-win-x64.zip` | 152 KB | 要，一次性 |
+| `OatClipboard-0.3.0-win-x64-portable.exe` | 67 MB | 不要，双击就跑 |
+
+程序本体 450 KB。67 MB 那个包里 99% 是 .NET 运行时和 WPF 框架。
+
+### 用轻量包的话，先装运行时
+
+需要 **.NET 10 Desktop Runtime**。任选一种：
+
+**1. winget（最快）**
+
+```powershell
+winget install Microsoft.DotNet.DesktopRuntime.10
+```
+
+**2. 官网下载**
+
+[.NET 10 下载页](https://dotnet.microsoft.com/download/dotnet/10.0) → 选 **Windows x64** 的 **Desktop Runtime**（不是 SDK，也不用装 ASP.NET Core）。
+
+**3. 验证装好了**
+
+```powershell
+dotnet --list-runtimes
+```
+
+能看到 `Microsoft.WindowsDesktop.App 10.x` 就对了。
+
+> Windows 自带的是 .NET Framework 4.8，和 .NET 10 不是一回事——4.8 没法直接跑这个程序。
+
+### 解压到哪
+
+放哪都行，但**必须有写权限**：历史记录存在 exe 旁边的 `data\`。`C:\Program Files` 写不进去，程序启动时会提示。
+
 ## 环境要求
 
 - Windows 10 或 11（x64 / ARM64）
-- .NET 10 Desktop Runtime
-
-程序要放在有写权限的目录。历史存在 exe 旁边，`C:\Program Files` 写不进去。
+- .NET 10 Desktop Runtime（只有轻量包需要）
 
 ## 构建
 
