@@ -17,6 +17,10 @@ design/.shell-tmp*/
 # Local project data (workspace memory, skills) — not part of the code
 .workbuddy/
 
+# Handoff docs / local agent task files — not part of the code
+HANDOFF.md
+*.miora
+
 # Visual Studio / Rider
 .vs/
 .idea/
