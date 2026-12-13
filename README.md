@@ -42,8 +42,8 @@ Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进�
 
 | 下载 | 体积 | 需要 .NET 10 |
 |---|---|---|
-| `OatClipboard-0.3.0-win-x64.zip` | 152 KB | 是 |
-| `OatClipboard-0.3.0-win-x64-portable.exe` | 67 MB | 否 |
+| `OatClipboard-0.4.0-win-x64.zip` | 241 KB | 是 |
+| `OatClipboard-0.4.0-win-x64-portable.exe` | 66 MB | 否 |
 
 两个包功能相同，67 MB 那个把运行库一起打包了。
 

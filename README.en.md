@@ -42,8 +42,8 @@ Language, theme, shortcut, run at login, Win+V takeover, and history cleanup are
 
 | Download | Size | Needs .NET 10 |
 |---|---|---|
-| `OatClipboard-0.3.0-win-x64.zip` | 152 KB | Yes |
-| `OatClipboard-0.3.0-win-x64-portable.exe` | 67 MB | No |
+| `OatClipboard-0.4.0-win-x64.zip` | 241 KB | Yes |
+| `OatClipboard-0.4.0-win-x64-portable.exe` | 66 MB | No |
 
 Both packages do the same thing; the 67 MB one bundles the runtime.
 
