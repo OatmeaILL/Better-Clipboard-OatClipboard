@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="OatClipboard 设置"
-        Width="430" Height="730"
-        MinWidth="380" MinHeight="420"
+        Width="560" Height="520"
+        MinWidth="480" MinHeight="420"
         WindowStyle="None"
         ResizeMode="CanResize"
         ShowInTaskbar="False"
@@ -33,6 +33,37 @@
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 左侧分类导航：选中项用浅强调底 + 强调色文字，和 Win11 设置一致。 -->
+        <Style x:Key="NavRadioStyle" TargetType="RadioButton">
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bg" CornerRadius="6" Padding="{TemplateBinding Padding}"
+                                Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bg" Property="Background" Value="{DynamicResource HoverBrush}" />
                             </Trigger>
@@ -143,7 +174,8 @@
         </Style>
     </Window.Resources>
 
-    <Border x:Name="Root" BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1">
+    <Border x:Name="Root" Background="{DynamicResource WindowBgBrush}"
+            BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1">
         <Border.RenderTransform>
             <TranslateTransform x:Name="RootShift" />
         </Border.RenderTransform>
@@ -166,154 +198,181 @@
                 </Button>
             </Grid>
 
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                          Padding="18,8,14,18">
-                <StackPanel>
-                    <TextBlock x:Name="LanguageTitle" Text="语言" Style="{StaticResource SectionTitle}" />
-                    <TextBlock x:Name="LanguageHint" Text="界面语言，立即生效。" Style="{StaticResource SectionHint}" />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                        <RadioButton x:Name="LanguageZh" Content="中文" Tag="zh" GroupName="Language"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Language_Checked" />
-                        <RadioButton x:Name="LanguageEn" Content="English" Tag="en" GroupName="Language"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Language_Checked" />
-                    </StackPanel>
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="136" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
 
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4,0,14" />
-
-                    <TextBlock x:Name="ThemeTitle" Text="主题" Style="{StaticResource SectionTitle}" />
-                    <TextBlock x:Name="ThemeHint" Text="跟随系统，或强制使用浅色、深色。" Style="{StaticResource SectionHint}" />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                        <RadioButton x:Name="ThemeSystem" Content="跟随系统" Tag="system" GroupName="Theme"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Theme_Checked" />
-                        <RadioButton x:Name="ThemeLight" Content="浅色" Tag="light" GroupName="Theme"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Theme_Checked" />
-                        <RadioButton x:Name="ThemeDark" Content="深色" Tag="dark" GroupName="Theme"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Theme_Checked" />
-                    </StackPanel>
-
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4,0,14" />
-
-                    <TextBlock x:Name="HotkeyTitle" Text="快捷键" Style="{StaticResource SectionTitle}" />
-                    <TextBlock x:Name="HotkeyHint" Text="打开面板的全局热键。被其他程序占用时会自动换用下一个。" Style="{StaticResource SectionHint}" />
-                    <UniformGrid Columns="2" HorizontalAlignment="Left" Margin="0,0,0,10">
-                        <RadioButton x:Name="HotkeyAltV" Content="Alt + V" Tag="alt+v" GroupName="Hotkey"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
-                        <RadioButton x:Name="HotkeyCtrlShiftV" Content="Ctrl + Shift + V" Tag="ctrl+shift+v" GroupName="Hotkey"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
-                        <RadioButton x:Name="HotkeyCtrlAltV" Content="Ctrl + Alt + V" Tag="ctrl+alt+v" GroupName="Hotkey"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
-                        <RadioButton x:Name="HotkeyWinShiftV" Content="Win + Shift + V" Tag="win+shift+v" GroupName="Hotkey"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
-                    </UniformGrid>
-
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4,0,14" />
-
-                    <Grid Margin="0,0,0,14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock x:Name="StartupTitle" Text="开机启动" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="StartupHint" Text="登录 Windows 后自动在后台运行。" FontSize="10.5" Margin="0,2,10,0"
-                                       TextWrapping="Wrap" Foreground="{DynamicResource TextTertiaryBrush}" />
-                        </StackPanel>
-                        <ToggleButton x:Name="StartupSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
-                                      VerticalAlignment="Center" Checked="Startup_Toggled" Unchecked="Startup_Toggled" />
-                    </Grid>
-
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,14" />
-
-                    <Grid Margin="0,0,0,14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock x:Name="WinVTitle" Text="接管 Win + V" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="WinVHint" Text="让系统自带的剪贴板快捷键让位，改为打开 OatClipboard。切换时需要重启一次资源管理器。"
-                                       FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextTertiaryBrush}" />
-                        </StackPanel>
-                        <ToggleButton x:Name="WinVSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
-                                      VerticalAlignment="Center" Checked="WinV_Toggled" Unchecked="WinV_Toggled" />
-                    </Grid>
-
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,14" />
-
-                    <TextBlock x:Name="BatchTitle" Text="缩略图预览每批数量" Style="{StaticResource SectionTitle}" />
-                    <TextBlock x:Name="BatchHint" Text="预览窗口先加载这么多个，点省略号再加载下一批。" Style="{StaticResource SectionHint}" />
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="Batch5" Content="5" Tag="5" GroupName="Batch"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
-                        <RadioButton x:Name="Batch10" Content="10" Tag="10" GroupName="Batch"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
-                        <RadioButton x:Name="Batch20" Content="20" Tag="20" GroupName="Batch"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
-                        <RadioButton x:Name="Batch50" Content="50" Tag="50" GroupName="Batch"
-                                     Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
-                    </StackPanel>
-
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,14,0,14" />
-
-                    <Grid Margin="0,0,0,14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock x:Name="AutoCollapseTitle" Text="自动折叠旧日期" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="AutoCollapseHint" Text="只展开今天的条目，更早的日期折叠成一行，点一下才加载。关闭后恢复成一条到底的列表。"
-                                       FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextTertiaryBrush}" />
-                        </StackPanel>
-                        <ToggleButton x:Name="AutoCollapseSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
-                                      VerticalAlignment="Center" Checked="AutoCollapse_Toggled"
-                                      Unchecked="AutoCollapse_Toggled" />
-                    </Grid>
-
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,14" />
-
-                    <TextBlock x:Name="CleanupTitle" Text="历史清理" Style="{StaticResource SectionTitle}" />
-                    <TextBlock x:Name="CleanupHint" Text="超过保留天数的未置顶条目会自动移入回收站；回收站里超过保留天数的条目会被彻底删除。置顶条目不受影响。"
-                               Style="{StaticResource SectionHint}" />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                        <TextBlock x:Name="RetentionLabel" Text="保留" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBox x:Name="RetentionBox" Style="{StaticResource SettingInputStyle}"
-                                 LostFocus="Retention_LostFocus" KeyDown="Retention_KeyDown"
-                                 PreviewTextInput="Retention_PreviewTextInput" ToolTip="0 表示不按时间清理" />
-                        <TextBlock x:Name="RetentionUnit" Text="天" FontSize="12" VerticalAlignment="Center" Margin="6,0,10,0" />
-                        <TextBlock x:Name="RetentionHint" Text="0 表示不按时间清理" FontSize="10.5" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextTertiaryBrush}" />
-                    </StackPanel>
-
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                        <TextBlock x:Name="TrashRetentionLabel" Text="回收站保留" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBox x:Name="TrashRetentionBox" Style="{StaticResource SettingInputStyle}"
-                                 LostFocus="TrashRetention_LostFocus" KeyDown="TrashRetention_KeyDown"
-                                 PreviewTextInput="Retention_PreviewTextInput" ToolTip="0 表示不按时间清理回收站" />
-                        <TextBlock x:Name="TrashRetentionUnit" Text="天" FontSize="12" VerticalAlignment="Center" Margin="6,0,10,0" />
-                        <TextBlock x:Name="TrashRetentionHint" Text="0 表示不自动彻底删除" FontSize="10.5" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextTertiaryBrush}" />
-                    </StackPanel>
-
-                    <Grid Margin="0,0,0,4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock x:Name="ClearOnStartupTitle" Text="启动时清空历史" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="ClearOnStartupHint" Text="每次启动把未置顶的条目移入回收站，仍可在回收站恢复。"
-                                       FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextTertiaryBrush}" />
-                        </StackPanel>
-                        <ToggleButton x:Name="ClearOnStartupSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
-                                      VerticalAlignment="Center" Checked="ClearOnStartup_Toggled"
-                                      Unchecked="ClearOnStartup_Toggled" />
-                    </Grid>
+                <!-- 左侧分类。默认只显示常规页，其余页按需切换，避免所有设置堆成一条长列表。 -->
+                <StackPanel Grid.Column="0" Margin="10,4,0,0">
+                    <RadioButton x:Name="GeneralNav" Content="常规" Tag="general" GroupName="SettingsPage"
+                                 Style="{StaticResource NavRadioStyle}" Checked="Page_Checked" />
+                    <RadioButton x:Name="BehaviorNav" Content="使用方式" Tag="behavior" GroupName="SettingsPage"
+                                 Style="{StaticResource NavRadioStyle}" Checked="Page_Checked" />
+                    <RadioButton x:Name="ListNav" Content="列表" Tag="list" GroupName="SettingsPage"
+                                 Style="{StaticResource NavRadioStyle}" Checked="Page_Checked" />
+                    <RadioButton x:Name="CleanupNav" Content="清理" Tag="cleanup" GroupName="SettingsPage"
+                                 Style="{StaticResource NavRadioStyle}" Checked="Page_Checked" />
                 </StackPanel>
-            </ScrollViewer>
+
+                <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              Padding="12,4,14,18">
+                    <Grid>
+                        <!-- 常规：语言、主题、开机启动 -->
+                        <StackPanel x:Name="GeneralPage">
+                            <TextBlock x:Name="LanguageTitle" Text="语言" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="LanguageHint" Text="界面语言，立即生效。" Style="{StaticResource SectionHint}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <RadioButton x:Name="LanguageZh" Content="中文" Tag="zh" GroupName="Language"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Language_Checked" />
+                                <RadioButton x:Name="LanguageEn" Content="English" Tag="en" GroupName="Language"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Language_Checked" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
+
+                            <TextBlock x:Name="ThemeTitle" Text="主题" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="ThemeHint" Text="跟随系统，或强制使用浅色、深色。" Style="{StaticResource SectionHint}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <RadioButton x:Name="ThemeSystem" Content="跟随系统" Tag="system" GroupName="Theme"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Theme_Checked" />
+                                <RadioButton x:Name="ThemeLight" Content="浅色" Tag="light" GroupName="Theme"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Theme_Checked" />
+                                <RadioButton x:Name="ThemeDark" Content="深色" Tag="dark" GroupName="Theme"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Theme_Checked" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="StartupTitle" Text="开机启动" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock x:Name="StartupHint" Text="登录 Windows 后自动在后台运行。" FontSize="10.5" Margin="0,2,10,0"
+                                               TextWrapping="Wrap" Foreground="{DynamicResource TextTertiaryBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="StartupSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                              VerticalAlignment="Center" Checked="Startup_Toggled" Unchecked="Startup_Toggled" />
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 使用方式：快捷键、接管 Win+V -->
+                        <StackPanel x:Name="BehaviorPage" Visibility="Collapsed">
+                            <TextBlock x:Name="HotkeyTitle" Text="快捷键" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="HotkeyHint" Text="打开面板的全局热键。被其他程序占用时会自动换用下一个。" Style="{StaticResource SectionHint}" />
+                            <UniformGrid Columns="2" HorizontalAlignment="Left" Margin="0,0,0,12">
+                                <RadioButton x:Name="HotkeyAltV" Content="Alt + V" Tag="alt+v" GroupName="Hotkey"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
+                                <RadioButton x:Name="HotkeyCtrlShiftV" Content="Ctrl + Shift + V" Tag="ctrl+shift+v" GroupName="Hotkey"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
+                                <RadioButton x:Name="HotkeyCtrlAltV" Content="Ctrl + Alt + V" Tag="ctrl+alt+v" GroupName="Hotkey"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
+                                <RadioButton x:Name="HotkeyWinShiftV" Content="Win + Shift + V" Tag="win+shift+v" GroupName="Hotkey"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
+                            </UniformGrid>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="WinVTitle" Text="接管 Win + V" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock x:Name="WinVHint" Text="让系统自带的剪贴板快捷键让位，改为打开 OatClipboard。切换时需要重启一次资源管理器。"
+                                               FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="WinVSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                              VerticalAlignment="Center" Checked="WinV_Toggled" Unchecked="WinV_Toggled" />
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 列表：自动折叠、缩略图批量 -->
+                        <StackPanel x:Name="ListPage" Visibility="Collapsed">
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="AutoCollapseTitle" Text="自动折叠旧日期" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock x:Name="AutoCollapseHint" Text="只展开今天的条目，更早的日期折叠成一行，点一下才加载。关闭后恢复成一条到底的列表。"
+                                               FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="AutoCollapseSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                              VerticalAlignment="Center" Checked="AutoCollapse_Toggled"
+                                              Unchecked="AutoCollapse_Toggled" />
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
+
+                            <TextBlock x:Name="BatchTitle" Text="缩略图预览每批数量" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="BatchHint" Text="预览窗口先加载这么多个，点省略号再加载下一批。" Style="{StaticResource SectionHint}" />
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="Batch5" Content="5" Tag="5" GroupName="Batch"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
+                                <RadioButton x:Name="Batch10" Content="10" Tag="10" GroupName="Batch"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
+                                <RadioButton x:Name="Batch20" Content="20" Tag="20" GroupName="Batch"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
+                                <RadioButton x:Name="Batch50" Content="50" Tag="50" GroupName="Batch"
+                                             Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- 清理：保留天数、回收站、启动清空 -->
+                        <StackPanel x:Name="CleanupPage" Visibility="Collapsed">
+                            <TextBlock x:Name="CleanupTitle" Text="历史清理" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="CleanupHint" Text="超过保留天数的未置顶条目会自动移入回收站；回收站里超过保留天数的条目会被彻底删除。置顶条目不受影响。"
+                                       Style="{StaticResource SectionHint}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBlock x:Name="RetentionLabel" Text="保留" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox x:Name="RetentionBox" Style="{StaticResource SettingInputStyle}"
+                                         LostFocus="Retention_LostFocus" KeyDown="Retention_KeyDown"
+                                         PreviewTextInput="Retention_PreviewTextInput" ToolTip="0 表示不按时间清理" />
+                                <TextBlock x:Name="RetentionUnit" Text="天" FontSize="12" VerticalAlignment="Center" Margin="6,0,10,0" />
+                                <TextBlock x:Name="RetentionHint" Text="0 表示不按时间清理" FontSize="10.5" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextTertiaryBrush}" />
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBlock x:Name="TrashRetentionLabel" Text="回收站保留" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox x:Name="TrashRetentionBox" Style="{StaticResource SettingInputStyle}"
+                                         LostFocus="TrashRetention_LostFocus" KeyDown="TrashRetention_KeyDown"
+                                         PreviewTextInput="Retention_PreviewTextInput" ToolTip="0 表示不按时间清理回收站" />
+                                <TextBlock x:Name="TrashRetentionUnit" Text="天" FontSize="12" VerticalAlignment="Center" Margin="6,0,10,0" />
+                                <TextBlock x:Name="TrashRetentionHint" Text="0 表示不自动彻底删除" FontSize="10.5" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextTertiaryBrush}" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="ClearOnStartupTitle" Text="启动时清空历史" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock x:Name="ClearOnStartupHint" Text="每次启动把未置顶的条目移入回收站，仍可在回收站恢复。"
+                                               FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="ClearOnStartupSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                              VerticalAlignment="Center" Checked="ClearOnStartup_Toggled"
+                                              Unchecked="ClearOnStartup_Toggled" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </Grid>
         </Grid>
     </Border>
 </Window>

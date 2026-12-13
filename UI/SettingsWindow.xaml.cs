@@ -48,7 +48,23 @@ public partial class SettingsWindow : Window
         ClearOnStartupSwitch.IsChecked = app.Settings.ClearOnStartup;
         _loading = false;
 
+        GeneralNav.IsChecked = true;
+
         Loaded += OnLoaded;
+    }
+
+    /// <summary>左侧分类切换：只显示对应的一组设置，避免所有项堆成一条长列表。</summary>
+    private void Page_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string tag })
+        {
+            return;
+        }
+
+        GeneralPage.Visibility = tag == "general" ? Visibility.Visible : Visibility.Collapsed;
+        BehaviorPage.Visibility = tag == "behavior" ? Visibility.Visible : Visibility.Collapsed;
+        ListPage.Visibility = tag == "list" ? Visibility.Visible : Visibility.Collapsed;
+        CleanupPage.Visibility = tag == "cleanup" ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>从右侧轻微滑入并淡入，和文本预览、缩略图窗口保持一致。</summary>
@@ -132,6 +148,11 @@ public partial class SettingsWindow : Window
         Title = L10n.T("window.settings");
         HeaderText.Text = L10n.T("set.title");
         CloseButton.ToolTip = L10n.T("tip.close");
+
+        GeneralNav.Content = L10n.T("set.nav.general");
+        BehaviorNav.Content = L10n.T("set.nav.behavior");
+        ListNav.Content = L10n.T("set.nav.list");
+        CleanupNav.Content = L10n.T("set.nav.cleanup");
 
         LanguageTitle.Text = L10n.T("set.language");
         LanguageHint.Text = L10n.T("set.languageHint");

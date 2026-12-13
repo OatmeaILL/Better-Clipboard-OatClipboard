@@ -40,8 +40,14 @@ public partial class MainWindow
         };
     }
 
-    /// <summary>当前视图是否按日期分组：置顶页签和回收站不分组，关闭开关后也不分组。</summary>
-    private bool IsGrouped => _store.Settings.AutoCollapseDays && _kindFilter is not ("pinned" or "trash");
+    /// <summary>
+    /// 当前视图是否按日期分组：置顶页签和回收站不分组，关闭开关后也不分组。
+    /// 搜索时同样平铺：命中条目可能分散在很多天，逐日展开会让列表同时实化上千个容器；
+    /// 平铺后行高统一，虚拟化能准确估算高度，布局成本大幅下降。
+    /// </summary>
+    private bool IsGrouped => _store.Settings.AutoCollapseDays &&
+                              _kindFilter is not ("pinned" or "trash") &&
+                              string.IsNullOrWhiteSpace(_searchText);
 
     /// <summary>
     /// 按当前分类、搜索和折叠状态把列表重新排一遍。
@@ -199,9 +205,11 @@ public partial class MainWindow
         // 数据变化（新复制、删除、置顶、展开/收起）走增量对齐，保留容器和滚动位置；
         // 切页、搜索、唤出这类整体变化仍用 Reset，逐项插几千条反而更慢。
         var incremental = !resetScroll && _listItems.Count > 0;
+        var resetByApply = false;
         if (incremental)
         {
-            _listItems.Apply(items);
+            // 差异大时 Apply 会自己退化成 Reset（逐项通知比整表重建还慢）。
+            resetByApply = _listItems.Apply(items);
         }
         else
         {
@@ -225,9 +233,10 @@ public partial class MainWindow
             EntryList.SelectedItem = selected;
         }
 
-        if (viewer is not null && !incremental)
+        if (viewer is not null && (!incremental || resetByApply))
         {
             // 切页、搜索和唤出面板回到顶部；其余情况留在原处。
+            // Apply 退化成 Reset 时容器全部重建，滚动位置同样要重新落一次。
             var target = resetScroll ? 0 : keepOffset;
             viewer.ScrollToVerticalOffset(target);
 
@@ -325,8 +334,8 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// 把展开状态写回设置。用户点一次标题才写一次盘，频率很低；
-    /// 只保留最近 60 天，配置文件不会随使用时间无限增长。
+    /// 把展开状态同步到设置对象，落盘交给 500ms 的合并定时器。
+    /// 点标题时同步写盘实测要 4–60ms，会让展开动作明显迟滞；折叠状态本身也不是关键数据。
     /// </summary>
     private void PersistDayStates()
     {
@@ -342,7 +351,9 @@ public partial class MainWindow
             }
         }
 
-        _store.Settings.Save();
+        // 连续点几个日期只写一次盘。
+        _dayStateSaveTimer.Stop();
+        _dayStateSaveTimer.Start();
     }
 
     /// <summary>
@@ -396,8 +407,18 @@ public partial class MainWindow
         _dayStates[group.Date] = !group.IsExpanded;
         PersistDayStates();
         RebuildList();
-        EntryList.Focus();
+
+        // 焦点已经在列表里就不用再切一次。Focus 会同步触发布局（实测能到 68ms），
+        // 而且只在焦点跑到搜索框等控件上时才需要，所以排到布局完成后再切。
+        if (!EntryList.IsKeyboardFocusWithin)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => EntryList.Focus()));
+        }
+
         FadeListIn();
+
+        // 刚展开的这一天可能带着文件条目，立刻补一次状态检查（5 秒节流会挡住重复唤出的扫描）。
+        RefreshFileStatesInBackground();
 
         if (anchorY is not { } targetY)
         {

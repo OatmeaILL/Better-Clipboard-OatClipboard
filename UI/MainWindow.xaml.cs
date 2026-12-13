@@ -42,6 +42,9 @@ public partial class MainWindow : Window
 
     /// <summary>面板开着跨过零点时，按新日期重排分组。</summary>
     private readonly DispatcherTimer _dayRolloverTimer;
+
+    /// <summary>折叠状态的合并落盘定时器，避免每次点标题都同步写盘。</summary>
+    private readonly DispatcherTimer _dayStateSaveTimer;
     private readonly TranslateTransform _panelShift = new();
 
     /// <summary>滚动节拍器：后台按显示器刷新率推进缓动，避免 WM_TIMER 的 15.6ms 上限。</summary>
@@ -188,9 +191,27 @@ public partial class MainWindow : Window
         CalendarCells.ItemsSource = _calendarCells;
         CalendarWeekDays.ItemsSource = _calendarWeekDays;
 
+        // 折叠状态不是关键数据：连续点几个日期只落一次盘，点击瞬间不阻塞在文件 IO 上。
+        _dayStateSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _dayStateSaveTimer.Tick += (_, _) =>
+        {
+            _dayStateSaveTimer.Stop();
+            _store.Settings.Save();
+        };
+
         // 滚动由后台高精度时钟推进；它只在动画期间工作，结束立即停表。
         _scrollClock = new ScrollClock(Dispatcher, () => new WindowInteropHelper(this).Handle, OnScrollTick);
-        Closed += (_, _) => _scrollClock.Dispose();
+        Closed += (_, _) =>
+        {
+            _scrollClock.Dispose();
+
+            // 合并落盘还没到点就退出时，最后这次折叠状态不能丢。
+            if (_dayStateSaveTimer.IsEnabled)
+            {
+                _dayStateSaveTimer.Stop();
+                _store.Settings.Save();
+            }
+        };
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _toastTimer.Tick += (_, _) =>
@@ -466,6 +487,7 @@ public partial class MainWindow : Window
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
             };
+            sink.Smooth();
 
             // 退场用 120 帧而不是满刷新率：窗口整体 Opacity 走分层窗口，
             // 频率太高会和 DWM 合成错位、隐藏后残留旧表面（黑框）。
@@ -507,6 +529,7 @@ public partial class MainWindow : Window
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };
+        slide.Smooth();
 
         // 同上：位移可以高帧率，整体淡出保持 120 帧，避免隐藏后残留窗口表面。
         var edgeFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
@@ -685,7 +708,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        var targets = _store.Entries.Where(entry => entry.HasFiles).ToArray();
+        // 只检查当前列表里真正展开的条目：折叠日期的文件状态等展开后再刷，
+        // 没必要每次唤出都把上千个路径 File.Exists 一遍（网络盘/移动硬盘上尤其慢）。
+        var targets = _listItems
+            .OfType<ClipboardEntry>()
+            .Where(entry => entry.HasFiles && !entry.IsDeleted)
+            .ToArray();
         if (targets.Length == 0)
         {
             return;

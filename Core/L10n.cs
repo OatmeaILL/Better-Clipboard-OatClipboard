@@ -145,6 +145,10 @@ public static class L10n
 
         // 设置窗口
         ["set.title"] = "设置",
+        ["set.nav.general"] = "常规",
+        ["set.nav.behavior"] = "使用方式",
+        ["set.nav.list"] = "列表",
+        ["set.nav.cleanup"] = "清理",
         ["set.language"] = "语言",
         ["set.languageHint"] = "界面语言，立即生效。",
         ["set.langZh"] = "中文",
@@ -378,6 +382,10 @@ public static class L10n
 
         // Settings window
         ["set.title"] = "Settings",
+        ["set.nav.general"] = "General",
+        ["set.nav.behavior"] = "Behavior",
+        ["set.nav.list"] = "List",
+        ["set.nav.cleanup"] = "Cleanup",
         ["set.language"] = "Language",
         ["set.languageHint"] = "Interface language. Applies immediately.",
         ["set.langZh"] = "中文",

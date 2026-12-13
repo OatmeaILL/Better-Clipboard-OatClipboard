@@ -119,6 +119,9 @@ public sealed class AppSettings
         RetentionDays = Math.Clamp(RetentionDays, 0, 3650);
         TrashRetentionDays = Math.Clamp(TrashRetentionDays, 0, 3650);
 
+        // 手改过的配置文件可能把 DayStates 写成 null，后续访问会直接抛空引用。
+        DayStates ??= new();
+
         // 配置可能被手改过，折叠状态最多留 90 条，避免无限增长。
         if (DayStates.Count > 90)
         {

@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Media.Animation;
 
 namespace OatClipboard.UI;
@@ -27,9 +28,23 @@ internal static class AnimationHelper
     /// </summary>
     public const int ExitFrameRate = 120;
 
-    /// <summary>让动画跟随显示器刷新率，而不是封顶 60fps。</summary>
+    /// <summary>
+    /// 系统"动画效果"开关（设置 → 辅助功能 → 视觉效果）。
+    /// 关闭时所有时间线动画直接到位——Win+V 面板也是这么做的：
+    /// 尊重辅助功能设置，而不是强行播自己的动画。
+    /// </summary>
+    public static bool AnimationsEnabled => SystemParameters.ClientAreaAnimation;
+
+    /// <summary>让动画跟随显示器刷新率，而不是封顶 60fps；系统关闭动画时直接零时长。</summary>
     public static T Smooth<T>(this T animation, int frameRate = FrameRate) where T : AnimationTimeline
     {
+        if (!AnimationsEnabled)
+        {
+            // 时长归零：属性立即到位，Completed 仍会触发，调用方的复位逻辑不受影响。
+            animation.Duration = TimeSpan.Zero;
+            return animation;
+        }
+
         Timeline.SetDesiredFrameRate(animation, frameRate);
         return animation;
     }
