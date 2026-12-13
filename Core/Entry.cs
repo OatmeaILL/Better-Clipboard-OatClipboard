@@ -44,6 +44,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     private bool _tooltipResolved;
     private string? _filesTooltipCache;
     private bool _filesTooltipResolved;
+    private string? _searchSnippet;
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
@@ -132,6 +133,26 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         > 99 => "99+",
         _ => ItemCount.ToString()
     };
+
+    /// <summary>
+    /// 日志里指代本条目的脱敏标识：只含类型、Id 前 8 位和规模，不含正文与路径。
+    /// 日志是明文落盘、本机任何进程都能读，正文内容一律不写进去。
+    /// </summary>
+    [JsonIgnore]
+    public string LogTag
+    {
+        get
+        {
+            var id = Id.Length >= 8 ? Id[..8] : Id;
+            return HasFiles ? $"{Kind} #{id} x{ItemCount}" : $"{Kind} #{id}";
+        }
+    }
+
+    /// <summary>
+    /// 相对时间由转换器按 CreatedUtc 实时求值，条目本身没变。
+    /// 列表不重建时用它让可见卡片把"x 分钟前"重新算一遍。
+    /// </summary>
+    public void RefreshRelativeTime() => OnPropertyChanged(nameof(CreatedUtc));
 
     /// <summary>是否属于图片分类（剪贴板位图与图片文件都算）。</summary>
     [JsonIgnore]
@@ -230,6 +251,31 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// 搜索命中在正文深处时由界面写入一小段上下文，卡片副标题改显示它，
+    /// 让用户看得出这条为什么被搜到。非搜索状态一律为 null。
+    /// </summary>
+    [JsonIgnore]
+    public string? SearchSnippet
+    {
+        get => _searchSnippet;
+        set
+        {
+            if (string.Equals(_searchSnippet, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _searchSnippet = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DisplaySubtitle));
+        }
+    }
+
+    /// <summary>卡片副标题：搜索时优先显示命中上下文，否则就是普通摘要。</summary>
+    [JsonIgnore]
+    public string DisplaySubtitle => _searchSnippet ?? Subtitle;
+
     [JsonIgnore]
     public string KindText => Kind switch
     {
@@ -253,8 +299,8 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         EntryKind.Files => AllDirectories
             ? L10n.F("size.folders", ItemCount)
             : AllFiles
-                ? L10n.F("size.files", ItemCount)
-                : L10n.F("size.items", ItemCount),
+                ? L10n.NF(ItemCount, "size.files.one", "size.files", ItemCount)
+                : L10n.NF(ItemCount, "size.items.one", "size.items", ItemCount),
         _ => L10n.F("size.chars", Text?.Length ?? 0)
     };
 
@@ -366,14 +412,6 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         return files.Count;
     }
 
-    /// <summary>让预览路径缓存失效，缩略图被外部删除后不会再继续显示。</summary>
-    public void InvalidatePreviewCache()
-    {
-        _previewPathResolved = false;
-        OnPropertyChanged(nameof(PreviewPath));
-        OnPropertyChanged(nameof(IconRequest));
-    }
-
     /// <summary>
     /// 后台线程调用：逐个检查源路径，返回（缺失数，总数，文件夹数）。
     /// 只读文件系统，不修改任何状态。
@@ -437,6 +475,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(SizeText));
         OnPropertyChanged(nameof(FileStateText));
         OnPropertyChanged(nameof(TooltipText));
+        OnPropertyChanged(nameof(DisplaySubtitle));
     }
 
     [JsonIgnore]

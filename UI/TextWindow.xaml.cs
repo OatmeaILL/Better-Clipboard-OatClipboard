@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using OatClipboard.Core;
 
 namespace OatClipboard.UI;
@@ -19,8 +20,20 @@ public partial class TextWindow : Window
     /// </summary>
     private const int WrapLimit = 60000;
 
+    /// <summary>
+    /// 单批最多渲染多少字符。40 万字符一次性塞给 TextBox 仍要按秒算，
+    /// 分批把每次排版压到零点几秒；点"继续加载"再追加下一批。
+    /// </summary>
+    private const int ChunkSize = 200000;
+
     private double _fontSize = 12.5;
     private string _shortTitle = string.Empty;
+
+    /// <summary>完整文本，只在需要追加下一批时读取。</summary>
+    private string _fullText = string.Empty;
+
+    /// <summary>已经渲染到文本框里的字符数。</summary>
+    private int _shownChars;
 
     /// <summary>已经在关闭流程中，避免再次 Close 抛"窗口关闭期间无法..."。</summary>
     private bool _closing;
@@ -33,9 +46,9 @@ public partial class TextWindow : Window
 
         _shortTitle = title.Length > 60 ? title[..60] + "…" : title;
         TitleText.Text = title;
-        TextView.Text = text;
+        _fullText = text ?? string.Empty;
 
-        if (text.Length > WrapLimit)
+        if (_fullText.Length > WrapLimit)
         {
             TextView.TextWrapping = TextWrapping.NoWrap;
             TextView.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -43,9 +56,70 @@ public partial class TextWindow : Window
             ViewerHint.Visibility = Visibility.Visible;
         }
 
+        // 换行模式要先定下来再灌文本：20 万字符在自动换行下排版仍要好几秒。
+        ShowFirstChunk();
+
         ApplyLanguage();
         Loaded += OnLoaded;
         UpdatePinVisual();
+
+        // 主面板和设置窗即时换语言，预览窗口也应该跟着换，而不是要用户重新打开。
+        L10n.LanguageChanged += OnLanguageChanged;
+        Closed += (_, _) => L10n.LanguageChanged -= OnLanguageChanged;
+    }
+
+    /// <summary>切语言时只刷新窗口文案，内容与字号保持不变。</summary>
+    private void OnLanguageChanged()
+    {
+        ApplyLanguage();
+
+        if (ViewerHint.Visibility == Visibility.Visible)
+        {
+            ViewerHint.Text = L10n.T("text.wrapHint");
+        }
+
+        UpdateLoadMore();
+    }
+
+    /// <summary>先渲染第一批，剩下的等用户点"继续加载"。</summary>
+    private void ShowFirstChunk()
+    {
+        _shownChars = Math.Min(_fullText.Length, ChunkSize);
+        TextView.Text = _fullText[.._shownChars];
+        UpdateLoadMore();
+    }
+
+    /// <summary>追加下一批，保持当前滚动位置，不让视图跳到末尾。</summary>
+    private void LoadMore_Click(object sender, RoutedEventArgs e)
+    {
+        if (_shownChars >= _fullText.Length)
+        {
+            return;
+        }
+
+        var end = Math.Min(_fullText.Length, _shownChars + ChunkSize);
+        var offset = TextView.VerticalOffset;
+        TextView.AppendText(_fullText[_shownChars..end]);
+        _shownChars = end;
+
+        // AppendText 会把光标和视图带到末尾；等这一轮排版结束再把滚动位置放回去。
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            TextView.ScrollToVerticalOffset(offset);
+        }));
+
+        UpdateLoadMore();
+    }
+
+    /// <summary>还有没渲染的内容时显示加载按钮，并把进度写进按钮文字。</summary>
+    private void UpdateLoadMore()
+    {
+        var remaining = _fullText.Length - _shownChars;
+        LoadMoreButton.Visibility = remaining > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (remaining > 0)
+        {
+            LoadMoreButton.Content = L10n.F("text.loadMore", _shownChars, _fullText.Length);
+        }
     }
 
     /// <summary>按当前语言设置标题栏与两个按钮的提示。</summary>
@@ -94,7 +168,7 @@ public partial class TextWindow : Window
     private void UpdatePinVisual()
     {
         var key = Topmost ? "AccentBrush" : "TextSecondaryBrush";
-        if (FindResource(key) is Brush brush)
+        if (TryFindResource(key) is Brush brush)
         {
             PinIcon.Stroke = brush;
             PinIcon.Fill = Topmost ? brush : null;

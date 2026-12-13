@@ -11,22 +11,52 @@ using OatClipboard.Core;
 namespace OatClipboard.UI;
 
 /// <summary>
-/// 把缩略图路径变成图像。带缓存，并且用 OnLoad 读完后立刻释放文件句柄。
-/// 缓存按先进先出淘汰，不会一次性清空——滚动时突然全部重新解码就是卡顿的来源。
+/// 缩略图缓存与后台解码入口。界面绑定统一用 <see cref="AsyncThumbnail"/>，
+/// 不要在这里实现同步转换：图片区滚动时同步解码会阻塞界面线程 10–30ms。
+/// 缓存按最近使用淘汰（LRU），不会一次性清空——滚动时突然全部重新解码就是卡顿的来源。
 /// 淘汰看的是实际占用字节而不是张数：缩略图最长边 192px、32bpp，一张约 144KB，
 /// 旧的"固定 512 张"上限意味着缓存能涨到 70MB 以上。
 /// </summary>
-public sealed class ThumbnailConverter : IValueConverter
+public sealed class ThumbnailConverter
 {
-    /// <summary>缓存占用上限。约 220 张 192px 缩略图，够一屏加滚动缓冲。</summary>
-    private const long CacheLimitBytes = 32L * 1024 * 1024;
+    /// <summary>缓存占用上限。约 110 张 192px 缩略图，够一屏加滚动缓冲。</summary>
+    private const long CacheLimitBytes = 16L * 1024 * 1024;
 
-    private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Queue<(string Path, long Bytes)> Order = new();
+    private static readonly Dictionary<string, CacheEntry> Cache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>按最近使用排序：头部最旧，尾部最新。命中时把节点移到尾部。</summary>
+    private static readonly LinkedList<CacheEntry> Recency = new();
     private static long _cachedBytes;
 
-    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is string path && !string.IsNullOrEmpty(path) ? Load(path) : null;
+    private sealed class CacheEntry
+    {
+        public CacheEntry(string path, ImageSource image, long bytes)
+        {
+            Path = path;
+            Image = image;
+            Bytes = bytes;
+        }
+
+        public string Path { get; }
+
+        public ImageSource Image { get; }
+
+        public long Bytes { get; }
+
+        public LinkedListNode<CacheEntry>? Node { get; set; }
+    }
+
+    /// <summary>标记为最近使用。保留在缓存里的图来回滚动时不会被反复淘汰重解。</summary>
+    private static void Touch(CacheEntry entry)
+    {
+        if (entry.Node is null)
+        {
+            return;
+        }
+
+        Recency.Remove(entry.Node);
+        Recency.AddLast(entry.Node);
+    }
 
     /// <summary>取缩略图，命中缓存直接返回。可在任意线程调用。</summary>
     public static ImageSource? Load(string path)
@@ -35,7 +65,8 @@ public sealed class ThumbnailConverter : IValueConverter
         {
             if (Cache.TryGetValue(path, out var cached))
             {
-                return cached;
+                Touch(cached);
+                return cached.Image;
             }
         }
 
@@ -68,22 +99,26 @@ public sealed class ThumbnailConverter : IValueConverter
 
         lock (Cache)
         {
-            if (Cache.ContainsKey(path))
+            if (Cache.TryGetValue(path, out var existing))
             {
-                return Cache[path];
+                Touch(existing);
+                return existing.Image;
             }
 
-            Cache[path] = image;
-            Order.Enqueue((path, bytes));
+            var entry = new CacheEntry(path, image, bytes);
+            entry.Node = Recency.AddLast(entry);
+            Cache[path] = entry;
             _cachedBytes += bytes;
 
             // 至少留一张，否则刚放进去的那张会被立刻挤掉。
-            while (_cachedBytes > CacheLimitBytes && Order.Count > 1)
+            while (_cachedBytes > CacheLimitBytes && Recency.Count > 1)
             {
-                var oldest = Order.Dequeue();
-                if (Cache.Remove(oldest.Path))
+                var oldest = Recency.First!;
+                Recency.RemoveFirst();
+                oldest.Value.Node = null;
+                if (Cache.Remove(oldest.Value.Path))
                 {
-                    _cachedBytes -= oldest.Bytes;
+                    _cachedBytes -= oldest.Value.Bytes;
                 }
             }
         }
@@ -96,6 +131,62 @@ public sealed class ThumbnailConverter : IValueConverter
         image is BitmapSource bitmap
             ? (long)bitmap.PixelWidth * bitmap.PixelHeight * Math.Max(1, bitmap.Format.BitsPerPixel / 8)
             : 0;
+
+    /// <summary>取缓存，不碰磁盘。界面线程用它决定要不要先显示占位。</summary>
+    public static bool TryGet(string path, out ImageSource? image)
+    {
+        lock (Cache)
+        {
+            if (Cache.TryGetValue(path, out var cached))
+            {
+                Touch(cached);
+                image = cached.Image;
+                return true;
+            }
+
+            image = null;
+            return false;
+        }
+    }
+
+    private static readonly Dictionary<string, Task<ImageSource?>> Loading =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 异步取缩略图。同一路径的并发请求共用一次解码，
+    /// 容器回收时好几张卡片同时绑定同一张图也不会重复解。
+    /// </summary>
+    public static Task<ImageSource?> LoadAsync(string path)
+    {
+        lock (Cache)
+        {
+            if (Cache.TryGetValue(path, out var cached))
+            {
+                Touch(cached);
+                return Task.FromResult<ImageSource?>(cached.Image);
+            }
+        }
+
+        lock (Loading)
+        {
+            if (!Loading.TryGetValue(path, out var task))
+            {
+                task = Task.Run(() => Load(path));
+                Loading[path] = task;
+                _ = task.ContinueWith(
+                    _ =>
+                    {
+                        lock (Loading)
+                        {
+                            Loading.Remove(path);
+                        }
+                    },
+                    TaskScheduler.Default);
+            }
+
+            return task;
+        }
+    }
 
     /// <summary>后台预热：面板打开时先把缩略图解好，滚动和切换分类时就不用在界面线程解码。</summary>
     public static void Prewarm(IEnumerable<string> paths)
@@ -121,9 +212,6 @@ public sealed class ThumbnailConverter : IValueConverter
                 Load(path);
             });
     }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
 }
 
 /// <summary>
@@ -383,7 +471,10 @@ public sealed class RelativeTimeConverter : IValueConverter
             return L10n.F("time.daysAgo", (int)span.TotalDays);
         }
 
-        return local.ToString("MM-dd HH:mm");
+        // 不是今年的记录带上年份，否则去年的 12-31 和今年的 12-31 看起来一模一样。
+        return local.Year == DateTime.Now.Year
+            ? local.ToString("MM-dd HH:mm")
+            : local.ToString("yyyy-MM-dd HH:mm");
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>

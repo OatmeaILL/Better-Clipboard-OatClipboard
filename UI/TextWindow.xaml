@@ -93,9 +93,23 @@
                      Foreground="{DynamicResource TextPrimaryBrush}"
                      CaretBrush="{DynamicResource TextPrimaryBrush}" />
 
-            <TextBlock x:Name="ViewerHint" Grid.Row="2" Margin="14,0,14,8" FontSize="10"
-                       TextWrapping="Wrap" Visibility="Collapsed"
-                       Foreground="{DynamicResource TextTertiaryBrush}" />
+            <StackPanel Grid.Row="2" Margin="14,0,14,8">
+                <TextBlock x:Name="ViewerHint" FontSize="10" TextWrapping="Wrap" Visibility="Collapsed"
+                           Foreground="{DynamicResource TextTertiaryBrush}" />
+                <!-- 超大文本先只渲染一批，点这里追加下一批，避免一次排版几秒钟。 -->
+                <Button x:Name="LoadMoreButton" HorizontalAlignment="Left" Margin="0,4,0,0"
+                        Click="LoadMore_Click" Visibility="Collapsed" Cursor="Hand"
+                        Background="Transparent" BorderThickness="0" Padding="0"
+                        FontSize="10.5" Foreground="{DynamicResource AccentBrush}">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="Transparent">
+                                <ContentPresenter />
+                            </Border>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </StackPanel>
         </Grid>
     </Border>
 </Window>

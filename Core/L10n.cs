@@ -40,11 +40,19 @@ public static class L10n
 
     public static string F(string key, params object?[] args) => string.Format(T(key), args);
 
+    /// <summary>
+    /// 按数量选单数/复数文案再格式化。中文两个键同值，英文 1 走单数。
+    /// 只用于真的会露出 "1 items" 的短语，不给每个带数字的句子都套一层。
+    /// </summary>
+    public static string NF(int count, string singularKey, string pluralKey, params object?[] args) =>
+        string.Format(count == 1 ? T(singularKey) : T(pluralKey), args);
+
     private static readonly Dictionary<string, string> ZhText = new()
     {
         // 通用与窗口标题
         ["app.title"] = "OatClipboard",
         ["window.settings"] = "设置",
+        ["a11y.history"] = "剪贴板历史",
         ["window.text"] = "OatClipboard 文本预览",
         ["window.gallery"] = "OatClipboard 文件预览",
 
@@ -72,8 +80,22 @@ public static class L10n
         ["empty.noMatch"] = "没有匹配的记录",
         ["count.trash"] = "回收站 {0} 项",
         ["count.all"] = "{0} 项",
+        ["count.all.one"] = "{0} 项",
         ["count.filtered"] = "{0} / {1} 项",
         ["status.blobCache"] = "图片缓存 {0}",
+
+        // 日期分组与日历
+        ["day.today"] = "今天",
+        ["day.yesterday"] = "昨天",
+        ["day.date"] = "{0}月{1}日",
+        ["day.dateYear"] = "{0}年{1}月{2}日",
+        ["day.count"] = "{0} 项",
+        ["day.count.one"] = "{0} 项",
+        ["tip.calendar"] = "按日期跳转",
+        ["calendar.month"] = "{0}年{1}月",
+        ["calendar.weekdays"] = "一 二 三 四 五 六 日",
+        ["calendar.prevMonth"] = "上个月",
+        ["calendar.nextMonth"] = "下个月",
 
         // 清空确认
         ["confirm.clearTitle"] = "清空未置顶的历史？",
@@ -91,6 +113,7 @@ public static class L10n
         ["toast.saved"] = "已保存",
         ["toast.noFilesToSave"] = "没有可保存的文件（文件夹或已不存在的项不会复制）",
         ["toast.saving"] = "正在保存 {0} 项…",
+        ["toast.saving.one"] = "正在保存 {0} 项…",
         ["toast.savedCount"] = "已保存 {0} 项",
         ["toast.failedCount"] = "，{0} 项失败",
         ["toast.skippedCount"] = "，跳过 {0} 项",
@@ -139,6 +162,8 @@ public static class L10n
         ["set.winvHint"] = "让系统自带的剪贴板快捷键让位，改为打开 OatClipboard。切换时需要重启一次资源管理器。",
         ["set.batch"] = "展开文件时每批数量",
         ["set.batchHint"] = "展开窗口先加载这么多个，点省略号（或滚到底）继续加载。",
+        ["set.autoCollapse"] = "自动折叠旧日期",
+        ["set.autoCollapseHint"] = "只展开今天的条目，更早的日期折叠成一行，点一下才加载。关闭后恢复成一条到底的列表。",
         ["set.cleanup"] = "历史清理",
         ["set.cleanupHint"] = "超过保留天数的未置顶条目会自动移入回收站；回收站里超过保留天数的条目会被彻底删除。置顶条目不受影响。",
         ["set.retention"] = "保留",
@@ -154,6 +179,7 @@ public static class L10n
         ["text.pin"] = "置顶此窗口",
         ["text.close"] = "关闭 (Esc)",
         ["text.wrapHint"] = "文本较长，已关闭自动换行以保证打开速度；复制、框选不受影响。",
+        ["text.loadMore"] = "继续加载（已显示 {0} / {1} 字符）",
         ["gallery.noFiles"] = "这条记录没有源文件",
         ["gallery.missing"] = "（已不存在）",
         ["gallery.moreTip"] = "继续加载下一批（还有 {0} 项）",
@@ -161,6 +187,7 @@ public static class L10n
         ["gallery.status"] = "已显示 {0} / {1} 项 · 单击粘贴，右键更多",
         ["gallery.selected"] = "已选 {0} 项",
         ["gallery.pasteMany"] = "{0} 个文件",
+        ["gallery.pasteMany.one"] = "{0} 个文件",
         ["gallery.saving"] = "正在保存 {0} 项…",
         ["gallery.saved"] = "已保存 {0} 项",
         ["gallery.savedPartial"] = "已保存 {0} 项，{1} 项失败",
@@ -188,7 +215,9 @@ public static class L10n
         ["size.images"] = "{0} 张图片",
         ["size.folders"] = "{0} 个文件夹",
         ["size.files"] = "{0} 个文件",
+        ["size.files.one"] = "{0} 个文件",
         ["size.items"] = "{0} 项",
+        ["size.items.one"] = "{0} 项",
         ["size.chars"] = "{0} 字符",
         ["fileState.missingAll"] = "源文件已不存在",
         ["fileState.missingSome"] = "{0} 项已不存在",
@@ -209,6 +238,7 @@ public static class L10n
         ["clip.copiedImage"] = "已复制图片",
         ["clip.filesLost"] = "源文件已不存在，未写入剪切板",
         ["clip.copiedFiles"] = "已复制 {0} 项",
+        ["clip.copiedFiles.one"] = "已复制 {0} 项",
         ["clip.copiedFilesPartial"] = "已复制 {0} 项，{1} 项已不存在",
         ["clip.unsupported"] = "不支持的条目类型",
         ["clip.writeFailed"] = "写入剪切板失败：",
@@ -255,6 +285,7 @@ public static class L10n
         // General and window titles
         ["app.title"] = "OatClipboard",
         ["window.settings"] = "Settings",
+        ["a11y.history"] = "Clipboard history",
         ["window.text"] = "OatClipboard · Text preview",
         ["window.gallery"] = "OatClipboard · Files",
 
@@ -282,8 +313,22 @@ public static class L10n
         ["empty.noMatch"] = "No matching entries",
         ["count.trash"] = "Trash · {0}",
         ["count.all"] = "{0} items",
+        ["count.all.one"] = "1 item",
         ["count.filtered"] = "{0} / {1}",
         ["status.blobCache"] = "Image cache {0}",
+
+        // Day groups and calendar
+        ["day.today"] = "Today",
+        ["day.yesterday"] = "Yesterday",
+        ["day.date"] = "{0}/{1}",
+        ["day.dateYear"] = "{0}/{1}/{2}",
+        ["day.count"] = "{0} items",
+        ["day.count.one"] = "1 item",
+        ["tip.calendar"] = "Jump to date",
+        ["calendar.month"] = "{0}/{1}",
+        ["calendar.weekdays"] = "Mo Tu We Th Fr Sa Su",
+        ["calendar.prevMonth"] = "Previous month",
+        ["calendar.nextMonth"] = "Next month",
 
         // Clear confirmation
         ["confirm.clearTitle"] = "Clear unpinned history?",
@@ -301,6 +346,7 @@ public static class L10n
         ["toast.saved"] = "Saved",
         ["toast.noFilesToSave"] = "Nothing to save (folders and missing items are skipped)",
         ["toast.saving"] = "Saving {0} items…",
+        ["toast.saving.one"] = "Saving 1 item…",
         ["toast.savedCount"] = "Saved {0}",
         ["toast.failedCount"] = ", {0} failed",
         ["toast.skippedCount"] = ", {0} skipped",
@@ -349,6 +395,8 @@ public static class L10n
         ["set.winvHint"] = "Free the built-in shortcut so Win + V opens OatClipboard instead. Toggling restarts Explorer once.",
         ["set.batch"] = "Files per batch",
         ["set.batchHint"] = "The window loads this many files first; click the ellipsis (or scroll to the end) for more.",
+        ["set.autoCollapse"] = "Auto-collapse older days",
+        ["set.autoCollapseHint"] = "Only today's entries are expanded. Older days collapse into one row and load when clicked. Turn off to get one flat list.",
         ["set.cleanup"] = "History cleanup",
         ["set.cleanupHint"] = "Unpinned entries older than the limit move to Trash; Trash entries older than the limit are deleted for good. Pinned entries are never touched.",
         ["set.retention"] = "Keep",
@@ -364,6 +412,7 @@ public static class L10n
         ["text.pin"] = "Pin this window",
         ["text.close"] = "Close (Esc)",
         ["text.wrapHint"] = "Long text — word wrap is off to keep it fast. Selecting and copying still work.",
+        ["text.loadMore"] = "Load more ({0} / {1} chars shown)",
         ["gallery.noFiles"] = "This entry has no source files",
         ["gallery.missing"] = " (missing)",
         ["gallery.moreTip"] = "Load the next batch ({0} left)",
@@ -371,6 +420,7 @@ public static class L10n
         ["gallery.status"] = "Showing {0} / {1} · click to paste, right-click for more",
         ["gallery.selected"] = "{0} selected",
         ["gallery.pasteMany"] = "{0} files",
+        ["gallery.pasteMany.one"] = "1 file",
         ["gallery.saving"] = "Saving {0}…",
         ["gallery.saved"] = "Saved {0}",
         ["gallery.savedPartial"] = "Saved {0}, {1} failed",
@@ -398,7 +448,9 @@ public static class L10n
         ["size.images"] = "{0} images",
         ["size.folders"] = "{0} folders",
         ["size.files"] = "{0} files",
+        ["size.files.one"] = "1 file",
         ["size.items"] = "{0} items",
+        ["size.items.one"] = "1 item",
         ["size.chars"] = "{0} chars",
         ["fileState.missingAll"] = "Source files missing",
         ["fileState.missingSome"] = "{0} missing",
@@ -419,6 +471,7 @@ public static class L10n
         ["clip.copiedImage"] = "Image copied",
         ["clip.filesLost"] = "Source files are gone; nothing was copied",
         ["clip.copiedFiles"] = "Copied {0} items",
+        ["clip.copiedFiles.one"] = "Copied 1 item",
         ["clip.copiedFilesPartial"] = "Copied {0}, {1} missing",
         ["clip.unsupported"] = "Unsupported entry type",
         ["clip.writeFailed"] = "Failed to write the clipboard: ",

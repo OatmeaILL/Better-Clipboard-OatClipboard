@@ -256,6 +256,24 @@
 
                     <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,14,0,14" />
 
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock x:Name="AutoCollapseTitle" Text="自动折叠旧日期" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="AutoCollapseHint" Text="只展开今天的条目，更早的日期折叠成一行，点一下才加载。关闭后恢复成一条到底的列表。"
+                                       FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextTertiaryBrush}" />
+                        </StackPanel>
+                        <ToggleButton x:Name="AutoCollapseSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                      VerticalAlignment="Center" Checked="AutoCollapse_Toggled"
+                                      Unchecked="AutoCollapse_Toggled" />
+                    </Grid>
+
+                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,14" />
+
                     <TextBlock x:Name="CleanupTitle" Text="历史清理" Style="{StaticResource SectionTitle}" />
                     <TextBlock x:Name="CleanupHint" Text="超过保留天数的未置顶条目会自动移入回收站；回收站里超过保留天数的条目会被彻底删除。置顶条目不受影响。"
                                Style="{StaticResource SectionHint}" />

@@ -1,11 +1,13 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -35,17 +37,86 @@ public partial class MainWindow : Window
     private const int ScreenMargin = 4;
 
     private readonly HistoryStore _store;
-    private readonly ICollectionView _view;
     private readonly DispatcherTimer _toastTimer;
     private readonly DispatcherTimer _searchTimer;
+
+    /// <summary>面板开着跨过零点时，按新日期重排分组。</summary>
+    private readonly DispatcherTimer _dayRolloverTimer;
     private readonly TranslateTransform _panelShift = new();
-    private readonly DispatcherTimer _scrollTimer;
+
+    /// <summary>滚动节拍器：后台按显示器刷新率推进缓动，避免 WM_TIMER 的 15.6ms 上限。</summary>
+    private readonly ScrollClock _scrollClock;
+
+    /// <summary>列表里实际摆放的东西：日期分组标题或条目本身，按显示顺序排列。</summary>
+    private readonly BulkObservableCollection<object> _listItems = new();
+
+    /// <summary>
+    /// <see cref="_listItems"/> 里哪些位置是条目（跳过日期标题），
+    /// 键盘上下键和数字键都靠它换算成"第几条记录"。
+    /// </summary>
+    private readonly List<int> _entryPositions = new();
+
+    /// <summary>用户点过的日期状态。键是日期，值是展开还是折叠；没点过的日期默认只有今天展开。</summary>
+    private readonly Dictionary<DateTime, bool> _dayStates = new();
+
+    /// <summary>每个自然日的历史条数，月历格子里显示记录数用。</summary>
+    private readonly Dictionary<DateTime, int> _dayCounts = new();
+
+    /// <summary>月历当前显示的格子。换月或数据变化时整体替换。</summary>
+    private readonly BulkObservableCollection<CalendarDayCell> _calendarCells = new();
+
+    /// <summary>月历表头的星期标签，跟随界面语言。</summary>
+    private readonly BulkObservableCollection<string> _calendarWeekDays = new();
+
+    /// <summary>月历当前显示的月份（该月 1 日）。</summary>
+    private DateTime _calendarMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+
+    /// <summary>可翻到的月份范围：最早有记录的月 ~ 今天所在月。</summary>
+    private DateTime _calendarMinMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+
+    private DateTime _calendarMaxMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+
+    /// <summary>月历弹窗宽度，用于和主面板右边缘对齐。</summary>
+    private const double CalendarPopupWidth = 268;
+
+    /// <summary>已经排了一次重建、还没执行。同一轮消息里的多次数据变更合并成一次重排。</summary>
+    private bool _rebuildQueued;
+
+    /// <summary>清空搜索时抑制那一次过滤重建：紧接着的 RefreshEntries 会重排一遍。</summary>
+    private bool _suppressSearchRebuild;
+
+    /// <summary>上一次后台检查源文件状态的时刻，短时间内重复唤出面板不再扫盘。</summary>
+    private DateTime _lastFileScan = DateTime.MinValue;
+
+    /// <summary>跨零点检测用：上一次看到的本地日期。</summary>
+    private DateTime _lastDay = DateTime.Today;
+
+    /// <summary>上一次滚动时预取后续缩略图的时刻。</summary>
+    private DateTime _lastAheadPrewarm = DateTime.MinValue;
+
+    /// <summary>当前列表里的条目数（不含日期标题）。</summary>
+    private int _shownCount;
+
+    /// <summary>
+    /// 列表内容是否已落后于数据。数据、折叠策略或搜索词变了必须重建；
+    /// 没变时唤出面板只把滚动拉回顶部并重算相对时间，省掉一次整表替换与容器重建。
+    /// </summary>
+    private bool _listStale = true;
 
     /// <summary>已打开的子窗口，键是"类型:条目 id"，用于避免同一预览重复弹窗。</summary>
     private readonly Dictionary<string, Window> _childWindows = new();
 
     private string _kindFilter = "all";
     private string _searchText = string.Empty;
+
+    /// <summary>后台搜索算出的命中集合（键是条目，值是命中片段）。null 表示还没算完。</summary>
+    private Dictionary<ClipboardEntry, string?>? _searchHits;
+
+    /// <summary>命中集合对应的搜索词。搜索词一变就作废，避免用旧结果过滤新查询。</summary>
+    private string _searchHitsQuery = string.Empty;
+
+    /// <summary>后台搜索的代次。只允许最新一代回填，防止慢的旧任务覆盖新结果。</summary>
+    private int _searchGeneration;
     private bool _ready;
     private bool _isHiding;
     private bool _suppressAutoHide;
@@ -53,6 +124,10 @@ public partial class MainWindow : Window
 
     /// <summary>滚轮平滑滚动：目标位置、当前画面位置、动画起点。</summary>
     private ScrollViewer? _listScroll;
+
+    /// <summary>当前这次滚动动画是作用在哪个滚动条上的；它被换掉后动画要作废。</summary>
+    private ScrollViewer? _scrollViewer;
+
     private double _scrollTarget;
     private double _scrollCurrent;
     private double _scrollFrom;
@@ -108,15 +183,14 @@ public partial class MainWindow : Window
         _store = store;
         DataContext = store;
 
-        _view = CollectionViewSource.GetDefaultView(store.Entries);
-        _view.Filter = FilterEntry;
+        // 列表内容由 RebuildList 手工摆放（日期标题和条目混排），不再直接绑定条目集合。
+        EntryList.ItemsSource = _listItems;
+        CalendarCells.ItemsSource = _calendarCells;
+        CalendarWeekDays.ItemsSource = _calendarWeekDays;
 
-        // 滚动缓动用固定 15ms 的定时器推进，避免在渲染回调里改滚动位置造成重入。
-        _scrollTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(15)
-        };
-        _scrollTimer.Tick += OnScrollTick;
+        // 滚动由后台高精度时钟推进；它只在动画期间工作，结束立即停表。
+        _scrollClock = new ScrollClock(Dispatcher, () => new WindowInteropHelper(this).Handle, OnScrollTick);
+        Closed += (_, _) => _scrollClock.Dispose();
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _toastTimer.Tick += (_, _) =>
@@ -134,16 +208,30 @@ public partial class MainWindow : Window
             ApplySearch();
         };
 
-        store.EntriesChanged += (_, _) => UpdateStatus();
-
-        // 删除/恢复不改变集合本身，需要主动重新过滤视图。
-        store.EntryStateChanged += () =>
+        // 面板可能一直开着跨过零点，分组要跟着换日期，否则"今天"还停在昨天。
+        // 一分钟检查一次本地日期，只有真的跨天才重排。
+        _dayRolloverTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _dayRolloverTimer.Tick += (_, _) =>
         {
-            _view.Refresh();
-            UpdateStatus();
+            var today = DateTime.Today;
+            if (today == _lastDay)
+            {
+                return;
+            }
+
+            _lastDay = today;
+            Log.Info($"日期已跨天，分组按 {today:yyyy-MM-dd} 重排");
+            QueueRebuild();
         };
+        _dayRolloverTimer.Start();
+
+        // 面板开着时新复制的内容要立刻出现在列表里；藏着的时候不用白排一遍，唤出时会重排。
+        // 置顶这类操作会先删后插、连发两次集合通知，合并重建只排一次。
+        store.EntriesChanged += (_, _) => QueueRebuild();
+        store.EntryStateChanged += QueueRebuild;
 
         _ready = true;
+        LoadDayStates();
         ApplyLanguage();
         UpdateStatus();
     }
@@ -158,8 +246,23 @@ public partial class MainWindow : Window
             entry.InvalidateLocalizedText();
         }
 
-        _view.Refresh();
-        UpdateStatus();
+        RebuildList();
+    }
+
+    /// <summary>设置里的"自动折叠旧日期"开关变了：忘掉用户点过的状态，按新设置重排。</summary>
+    public void RefreshDayGrouping()
+    {
+        _dayStates.Clear();
+        PersistDayStates();
+
+        // 折叠策略变了，即使这次不重排，下次唤出也要按新设置重建。
+        _listStale = true;
+
+        // 面板藏着时不用白排一遍，下次唤出 RefreshEntries 会按新设置重排。
+        if (IsVisible)
+        {
+            RebuildList(resetScroll: true);
+        }
     }
 
     /// <summary>把窗口里所有静态控件文案按当前语言重新赋一遍。</summary>
@@ -184,8 +287,35 @@ public partial class MainWindow : Window
         PinTooltip = L10n.T("card.pin");
         MoreTooltip = L10n.T("card.more");
 
+        CalendarButton.ToolTip = L10n.T("tip.calendar");
+        CalendarPrevButton.ToolTip = L10n.T("calendar.prevMonth");
+        CalendarNextButton.ToolTip = L10n.T("calendar.nextMonth");
+        RebuildCalendarWeekDays();
+        UpdateCalendarHeader();
+
         ConfirmCancel.Content = L10n.T("confirm.cancel");
         SetConfirmText();
+        ApplyAccessibility();
+    }
+
+    /// <summary>屏幕阅读器读不出 ToolTip，主要控件单独给一个跟随语言的名称。</summary>
+    private void ApplyAccessibility()
+    {
+        AutomationProperties.SetName(SearchToggleButton, L10n.T("tip.search"));
+        AutomationProperties.SetName(ClearSearchButton, L10n.T("tip.clearSearch"));
+        AutomationProperties.SetName(SettingsButton, L10n.T("tip.settings"));
+        AutomationProperties.SetName(ClearAllButton, L10n.T("tip.clearAll"));
+        AutomationProperties.SetName(CloseButton, L10n.T("tip.close"));
+        AutomationProperties.SetName(CalendarButton, L10n.T("tip.calendar"));
+        AutomationProperties.SetName(CalendarPrevButton, L10n.T("calendar.prevMonth"));
+        AutomationProperties.SetName(CalendarNextButton, L10n.T("calendar.nextMonth"));
+        AutomationProperties.SetName(EntryList, L10n.T("a11y.history"));
+        AutomationProperties.SetName(SearchBox, L10n.T("search.placeholder"));
+
+        foreach (var tab in new[] { TabAll, TabText, TabImage, TabFiles, TabPinned, TabTrash })
+        {
+            AutomationProperties.SetName(tab, tab.ToolTip as string ?? string.Empty);
+        }
     }
 
     /// <summary>按当前视图设置清空确认层的标题、正文与按钮文字。</summary>
@@ -312,6 +442,12 @@ public partial class MainWindow : Window
         {
             return;
         }
+
+        // 日历弹窗是独立窗口，不跟着主面板一起隐藏，退场前必须先收掉。
+        CalendarPopup.IsOpen = false;
+
+        // 退场期间不再推进滚动，避免逐帧回调在窗口开始隐藏后继续改动布局。
+        StopScrollAnimation();
 
         _isHiding = true;
         Panel.RenderTransform = _panelShift;
@@ -460,18 +596,41 @@ public partial class MainWindow : Window
 
     private void RefreshEntries()
     {
-        foreach (var entry in _store.Entries)
+        // 不再逐个清空条目的预览路径缓存：每次唤出都清一遍意味着上千次属性通知，
+        // 展开的卡片还要重新 File.Exists 一次。缩略图生成后 SetPreview 会自己失效并通知。
+        if (_listStale)
         {
-            entry.InvalidatePreviewCache();
+            // 每次唤出都从最新的条目开始看，不留着上次收起时的滚动位置。
+            RebuildList(resetScroll: true);
+        }
+        else
+        {
+            // 数据没变时容器不用重建，只回到顶部并重算可见卡片的相对时间。
+            StopScrollAnimation();
+            FindListScrollViewer()?.ScrollToVerticalOffset(0);
+            RefreshRelativeTimes();
         }
 
-        _view.Refresh();
-        UpdateStatus();
         RefreshFileStatesInBackground();
     }
 
     /// <summary>
-    /// 后台预热缩略图：面板打开时在后台全部解好，
+    /// 列表不重建时刷新可见卡片上的相对时间，否则收起几分钟再唤出仍显示上次的"3 分钟前"。
+    /// 只有展开着的条目在视觉树里，折叠日期的卡片没有监听者，不必遍历全部历史。
+    /// </summary>
+    private void RefreshRelativeTimes()
+    {
+        foreach (var item in _listItems)
+        {
+            if (item is ClipboardEntry entry)
+            {
+                entry.RefreshRelativeTime();
+            }
+        }
+    }
+
+    /// <summary>
+    /// 后台预热缩略图：面板打开时在后台解好当前列表最前面的几张，
     /// 切换分类和滚动时界面线程就不用现解码，不会卡顿。
     /// </summary>
     private void PrewarmThumbnails()
@@ -480,9 +639,9 @@ public partial class MainWindow : Window
         // 内存直接顶到上限，CPU 也白白解码一堆根本看不到的图。
         // 滚动时转换器会按需解码并进缓存，不会卡。
         var paths = new List<string>();
-        foreach (var entry in _store.Entries)
+        foreach (var item in _listItems)
         {
-            if (entry.IsDeleted)
+            if (item is not ClipboardEntry entry || entry.IsDeleted)
             {
                 continue;
             }
@@ -518,6 +677,14 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 每次唤出都全量扫盘太浪费：短时间内的重复唤出直接跳过。
+        // 文件状态不需要秒级新鲜，用户删完文件再打开面板看到标红就够了。
+        var now = DateTime.UtcNow;
+        if ((now - _lastFileScan).TotalSeconds < 5)
+        {
+            return;
+        }
+
         var targets = _store.Entries.Where(entry => entry.HasFiles).ToArray();
         if (targets.Length == 0)
         {
@@ -525,6 +692,7 @@ public partial class MainWindow : Window
         }
 
         _fileStateRunning = true;
+        _lastFileScan = now;
         _ = Task.Run(() =>
         {
             var results = new (ClipboardEntry Entry, int Missing, int Total, int Directories)[targets.Length];
@@ -624,70 +792,23 @@ public partial class MainWindow : Window
 
     private void FocusList()
     {
-        if (EntryList.Items.Count > 0 && EntryList.SelectedIndex < 0)
+        if (EntryList.SelectedItem is not ClipboardEntry)
         {
-            EntryList.SelectedIndex = 0;
+            FocusFirstEntry();
         }
 
         EntryList.Focus();
     }
 
-    private bool FilterEntry(object item)
+    /// <summary>选中列表里的第一条记录。日期标题不参与选中。</summary>
+    private void FocusFirstEntry()
     {
-        if (item is not ClipboardEntry entry)
+        if (_entryPositions.Count > 0)
         {
-            return false;
+            EntryList.SelectedIndex = _entryPositions[0];
         }
-
-        // 回收站与主列表互斥：回收站只显示已删除的条目。
-        if (_kindFilter == "trash")
-        {
-            return entry.IsDeleted && MatchesSearch(entry);
-        }
-
-        if (entry.IsDeleted)
-        {
-            return false;
-        }
-
-        switch (_kindFilter)
-        {
-            case "text" when entry.Kind is not (EntryKind.Text or EntryKind.RichText):
-                return false;
-            case "image" when !entry.IsImageLike:
-                return false;
-            case "files" when entry.Kind != EntryKind.Files:
-                return false;
-            case "pinned" when !entry.IsPinned:
-                return false;
-        }
-
-        return MatchesSearch(entry);
     }
 
-    private bool MatchesSearch(ClipboardEntry entry)
-    {
-        if (string.IsNullOrWhiteSpace(_searchText))
-        {
-            return true;
-        }
-
-        var query = _searchText.Trim();
-        if (entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            entry.Subtitle.Contains(query, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        // 超长文本只匹配标题与预览，避免每次按键都全文扫描。
-        if (entry.Text is { Length: <= 50000 } text && text.Contains(query, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return entry.Files is not null &&
-               entry.Files.Any(path => path.Contains(query, StringComparison.OrdinalIgnoreCase));
-    }
 
     private void UpdateStatus()
     {
@@ -696,8 +817,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 视图已经过滤过了，直接取条目数；再跑一遍 FilterEntry 等于把搜索全文扫描做两次。
-        var shown = EntryList.Items.Count;
+        // 重排时已经数过了，直接取；再跑一遍过滤等于把搜索全文扫描做两次。
+        var shown = _shownCount;
         var blobBytes = 0L;
         foreach (var entry in _store.Entries)
         {
@@ -707,19 +828,24 @@ public partial class MainWindow : Window
             }
         }
 
+        // 全部页签没在搜索时，列表里只实化了展开的日期，状态栏给总数更有参考意义。
+        var searching = !string.IsNullOrWhiteSpace(_searchText);
         CountText.Text = _kindFilter switch
         {
             "trash" => L10n.F("count.trash", shown),
-            "all" => L10n.F("count.all", shown),
+            "all" when !searching => L10n.NF(_store.ActiveCount, "count.all.one", "count.all", _store.ActiveCount),
+            "all" => L10n.NF(shown, "count.all.one", "count.all", shown),
             _ => L10n.F("count.filtered", shown, _store.ActiveCount)
         };
 
+        // 空提示看的是"列表里有没有东西"，不是"展开的条目数"：
+        // 凌晨刚过时今天没有记录、旧日期全部折叠，此时列表里有日期标题，不该提示"没有匹配的记录"。
         EmptyHint.Text = _kindFilter == "trash"
             ? L10n.T("empty.trash")
             : _store.ActiveCount == 0
                 ? L10n.T("empty.history")
                 : L10n.T("empty.noMatch");
-        EmptyHint.Visibility = shown == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyHint.Visibility = _listItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         if (!_toastTimer.IsEnabled)
         {
@@ -743,7 +869,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        Log.Info($"已写回剪切板：{entry.Title}");
+        Log.Info($"已写回剪切板：{entry.LogTag}");
         HideAnimated();
     }
 
@@ -759,7 +885,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        Log.Info($"已写回剪切板：{entry.Title}");
+        Log.Info($"已写回剪切板：{entry.LogTag}");
 
         var target = _targetWindow;
         if (!InputSender.IsUsableTarget(target))
@@ -791,105 +917,6 @@ public partial class MainWindow : Window
     /// <summary>由 App 在每次打开面板前告知：粘贴要把焦点还给哪个窗口。</summary>
     public void SetTargetWindow(IntPtr hwnd) => _targetWindow = hwnd;
 
-    /// <summary>每次打开面板都回到"只露搜索图标"的初始状态。</summary>
-    private void ResetSearch()
-    {
-        _searchExpanded = false;
-
-        SearchHost.BeginAnimation(WidthProperty, null);
-        SearchHost.Width = SearchCollapsedWidth;
-        SearchInputArea.BeginAnimation(OpacityProperty, null);
-        SearchInputArea.Opacity = 0;
-
-        if (!string.IsNullOrEmpty(SearchBox.Text))
-        {
-            SearchBox.Text = string.Empty;
-        }
-
-        ClearSearchButton.Visibility = Visibility.Collapsed;
-    }
-
-    private void SearchToggle_Click(object sender, RoutedEventArgs e)
-    {
-        if (_searchExpanded)
-        {
-            CollapseSearch();
-        }
-        else
-        {
-            ExpandSearch();
-        }
-    }
-
-    private void ExpandSearch()
-    {
-        if (_searchExpanded)
-        {
-            SearchBox.Focus();
-            return;
-        }
-
-        _searchExpanded = true;
-        AnimateSearchWidth(SearchExpandedWidth, () => SearchBox.Focus());
-        FadeSearchInput(1);
-    }
-
-    private void CollapseSearch()
-    {
-        if (!_searchExpanded)
-        {
-            return;
-        }
-
-        _searchExpanded = false;
-
-        // 收起时一并清空，避免出现"看不见输入框但列表仍在过滤"的困惑。
-        if (!string.IsNullOrEmpty(SearchBox.Text))
-        {
-            SearchBox.Text = string.Empty;
-        }
-
-        FadeSearchInput(0);
-        AnimateSearchWidth(SearchCollapsedWidth, null);
-        FocusList();
-    }
-
-    /// <summary>宽度动画结束后务必清掉动画并落到目标值，否则后续状态会读到动画中间值。</summary>
-    private void AnimateSearchWidth(double target, Action? onCompleted)
-    {
-        var animation = new DoubleAnimation(target, TimeSpan.FromMilliseconds(220))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        animation.Smooth();
-
-        animation.Completed += (_, _) =>
-        {
-            SearchHost.BeginAnimation(WidthProperty, null);
-            SearchHost.Width = target;
-            onCompleted?.Invoke();
-        };
-
-        SearchHost.BeginAnimation(WidthProperty, animation);
-    }
-
-    private void FadeSearchInput(double target)
-    {
-        var animation = new DoubleAnimation(target, TimeSpan.FromMilliseconds(target > 0 ? 170 : 90))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        animation.Smooth();
-
-        animation.Completed += (_, _) =>
-        {
-            SearchInputArea.BeginAnimation(OpacityProperty, null);
-            SearchInputArea.Opacity = target;
-        };
-
-        SearchInputArea.BeginAnimation(OpacityProperty, animation);
-    }
-
     private void CopyPlainText(ClipboardEntry entry)
     {
         if (!ClipboardWriter.PutPlainText(entry, out var message))
@@ -898,7 +925,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        Log.Info($"已写回纯文本：{entry.Title}");
+        Log.Info($"已写回纯文本：{entry.LogTag}");
         HideAnimated();
     }
 
@@ -967,7 +994,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            ShowToast(L10n.F("toast.saving", sources.Count));
+            ShowToast(L10n.NF(sources.Count, "toast.saving.one", "toast.saving", sources.Count));
             var (copied, failed) = await Task.Run(() => SafeFile.CopyFiles(folder, sources));
 
             var message = L10n.F("toast.savedCount", copied);
@@ -1220,129 +1247,71 @@ public partial class MainWindow : Window
 
     private void MoveSelection(int delta)
     {
-        var count = EntryList.Items.Count;
-        if (count == 0)
+        if (_entryPositions.Count == 0)
         {
             return;
         }
 
-        var index = EntryList.SelectedIndex < 0
-            ? 0
-            : Math.Clamp(EntryList.SelectedIndex + delta, 0, count - 1);
+        // 上下键只在条目之间跳，日期标题不占位置。
+        var current = EntryList.SelectedItem is ClipboardEntry selected
+            ? _entryPositions.IndexOf(_listItems.IndexOf(selected))
+            : -1;
 
-        EntryList.SelectedIndex = index;
-        EntryList.ScrollIntoView(EntryList.Items[index]);
+        var index = current < 0
+            ? (delta > 0 ? 0 : _entryPositions.Count - 1)
+            : Math.Clamp(current + delta, 0, _entryPositions.Count - 1);
+
+        var position = _entryPositions[index];
+        EntryList.SelectedIndex = position;
+        EntryList.ScrollIntoView(_listItems[position]);
     }
 
-    /// <summary>滚轮每一格滚动的像素数。</summary>
-    private const double WheelStep = 110;
-
-    /// <summary>一次滚动的缓动时长。</summary>
-    private const int ScrollDurationMs = 160;
-
-    /// <summary>
-    /// 滚轮平滑滚动：接管默认的整格跳动，用固定间隔的定时器把位置缓动到目标值。
-    /// 不能用 CompositionTarget.Rendering：在渲染回调里改滚动位置会再触发一轮渲染，
-    /// 实测一次滚动会多跑上千次渲染回调，白白吃掉 CPU。
-    /// </summary>
-    private void EntryList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    private void Window_Deactivated(object sender, EventArgs e)
     {
-        var viewer = FindListScrollViewer();
-        if (viewer is null || viewer.ScrollableHeight <= 0)
+        if (!_suppressAutoHide)
         {
-            return;
+            HideAnimated();
         }
-
-        if (!_scrollAnimating)
-        {
-            _scrollCurrent = viewer.VerticalOffset;
-            _scrollTarget = _scrollCurrent;
-            _scrollAnimating = true;
-            _scrollTimer.Start();
-        }
-
-        _scrollFrom = _scrollCurrent;
-        _scrollStartTicks = Stopwatch.GetTimestamp();
-        _scrollTarget = Math.Clamp(_scrollTarget - e.Delta / 120.0 * WheelStep, 0, viewer.ScrollableHeight);
-        e.Handled = true;
-    }
-
-    private void OnScrollTick(object? sender, EventArgs e)
-    {
-        var viewer = _listScroll;
-        if (viewer is null)
-        {
-            StopScrollAnimation();
-            return;
-        }
-
-        var elapsedMs = (Stopwatch.GetTimestamp() - _scrollStartTicks) * 1000.0 / Stopwatch.Frequency;
-        var progress = Math.Clamp(elapsedMs / ScrollDurationMs, 0, 1);
-        var eased = 1 - Math.Pow(1 - progress, 3);
-        _scrollCurrent = _scrollFrom + (_scrollTarget - _scrollFrom) * eased;
-        viewer.ScrollToVerticalOffset(_scrollCurrent);
-
-        if (progress >= 1)
-        {
-            StopScrollAnimation();
-        }
-    }
-
-    private void StopScrollAnimation()
-    {
-        _scrollAnimating = false;
-        _scrollTimer.Stop();
-    }
-
-    private ScrollViewer? FindListScrollViewer()
-    {
-        if (_listScroll is not null)
-        {
-            return _listScroll;
-        }
-
-        _listScroll = FindVisualChild<ScrollViewer>(EntryList);
-        return _listScroll;
-    }
-
-    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
-    {
-        var count = VisualTreeHelper.GetChildrenCount(parent);
-        for (var index = 0; index < count; index++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, index);
-            if (child is T typed)
-            {
-                return typed;
-            }
-
-            var found = FindVisualChild<T>(child);
-            if (found is not null)
-            {
-                return found;
-            }
-        }
-
-        return null;
     }
 
     /// <summary>
-    /// 判断点击源是否落在按钮上。
-    /// 注意：点卡片文字时 OriginalSource 是 Run，而 Run 属于 FrameworkContentElement，
-    /// 不是 Visual，直接交给 VisualTreeHelper 会抛 InvalidOperationException。
+    /// 日历弹窗的外部点击由 Popup 自己的 StaysOpen=False 负责；这里只做兜底，
+    /// 并且必须先排除"点击落在月历内部"的情况——否则会把格子的点击截断，
+    /// 用户会看到弹窗闪一下、列表没跳转，还可能把点击漏给下面的卡片。
     /// </summary>
-    private static bool IsInsideButton(DependencyObject? source)
+    private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (!CalendarPopup.IsOpen || CalendarButton.IsMouseOver)
+        {
+            return;
+        }
+
+        if (IsInsideCalendarPopup(e.Source as DependencyObject))
+        {
+            return;
+        }
+
+        CalendarPopup.IsOpen = false;
+    }
+
+    /// <summary>判断点击源是否在月历弹窗内部。Popup 的内容不在主窗口视觉树里，要按 Popup 的 Child 判断。</summary>
+    private bool IsInsideCalendarPopup(DependencyObject? source)
+    {
+        var child = CalendarPopup.Child;
+        if (child is null || source is null)
+        {
+            return false;
+        }
+
         while (source is not null)
         {
-            if (source is Button)
+            if (ReferenceEquals(source, child))
             {
                 return true;
             }
 
             if (source is FrameworkContentElement content)
             {
-                // Run / Paragraph 等文本元素走逻辑树向上，最终会到 TextBlock 这个 Visual。
                 source = content.Parent;
                 continue;
             }
@@ -1359,14 +1328,6 @@ public partial class MainWindow : Window
         return false;
     }
 
-    private void Window_Deactivated(object sender, EventArgs e)
-    {
-        if (!_suppressAutoHide)
-        {
-            HideAnimated();
-        }
-    }
-
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         var inSearch = SearchBox.IsKeyboardFocusWithin;
@@ -1375,7 +1336,12 @@ public partial class MainWindow : Window
         switch (e.Key)
         {
             case Key.Escape:
-                if (ConfirmOverlay.Visibility == Visibility.Visible)
+                if (CalendarPopup.IsOpen)
+                {
+                    // 日历弹窗是独立窗口，Esc 的第一层应该收它。
+                    CalendarPopup.IsOpen = false;
+                }
+                else if (ConfirmOverlay.Visibility == Visibility.Visible)
                 {
                     ConfirmOverlay.Visibility = Visibility.Collapsed;
                 }
@@ -1453,9 +1419,10 @@ public partial class MainWindow : Window
 
     private void CopyByIndex(int index)
     {
-        if (index >= 0 && index < EntryList.Items.Count && EntryList.Items[index] is ClipboardEntry entry)
+        // 数字键对应的是"第几条记录"，日期标题不占编号。
+        if (index >= 0 && index < _entryPositions.Count)
         {
-            ActivateEntry(entry);
+            ActivateEntry((ClipboardEntry)_listItems[_entryPositions[index]]);
         }
     }
 
@@ -1605,44 +1572,6 @@ public partial class MainWindow : Window
 
     private void Close_Click(object sender, RoutedEventArgs e) => HideAnimated();
 
-    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        _searchText = SearchBox.Text;
-        ClearSearchButton.Visibility = string.IsNullOrEmpty(_searchText) ? Visibility.Collapsed : Visibility.Visible;
-
-        if (!_ready)
-        {
-            return;
-        }
-
-        // 每敲一个键就全量过滤太贵：最多上千条 × 每条 5 万字符的 Contains。
-        // 加防抖，清空搜索时立刻生效不用等。
-        _searchTimer.Stop();
-        if (string.IsNullOrEmpty(_searchText))
-        {
-            ApplySearch();
-            return;
-        }
-
-        _searchTimer.Start();
-    }
-
-    private void ApplySearch()
-    {
-        _view.Refresh();
-        UpdateStatus();
-        if (EntryList.Items.Count > 0)
-        {
-            EntryList.SelectedIndex = 0;
-        }
-    }
-
-    private void ClearSearch_Click(object sender, RoutedEventArgs e)
-    {
-        SearchBox.Text = string.Empty;
-        SearchBox.Focus();
-    }
-
     private void FilterTab_Checked(object sender, RoutedEventArgs e)
     {
         // 即使界面还没准备好也要记下当前页签，面板显示时指示条才知道该放在哪。
@@ -1664,11 +1593,7 @@ public partial class MainWindow : Window
         var started = Stopwatch.GetTimestamp();
         ApplyFilterChange();
         UpdateTabIndicator(true);
-
-        if (EntryList.Items.Count > 0)
-        {
-            EntryList.SelectedIndex = 0;
-        }
+        FocusFirstEntry();
 
         // 同步刷新只覆盖了过滤本身，真正卡顿通常在容器重建和布局。
         // 排到 Loaded 优先级再量一次，这个阶段布局已经完成、还没开始画。
@@ -1677,7 +1602,7 @@ public partial class MainWindow : Window
             var ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             if (ms > 16)
             {
-                Log.Warn($"切页到布局完成 {ms:0.0} ms（{_kindFilter}，{EntryList.Items.Count} 项）");
+                Log.Warn($"切页到布局完成 {ms:0.0} ms（{_kindFilter}，{_shownCount} 项）");
             }
         }));
     }
@@ -1687,35 +1612,15 @@ public partial class MainWindow : Window
         StopScrollAnimation();
         var started = Stopwatch.GetTimestamp();
 
-        // 回收站按移入时间倒序，其他视图沿用集合本身的置顶+时间顺序。
-        _view.SortDescriptions.Clear();
-        if (IsTrashView)
-        {
-            _view.SortDescriptions.Add(
-                new SortDescription(nameof(ClipboardEntry.DeletedUtc), ListSortDirection.Descending));
-        }
-
-        _view.Refresh();
-        UpdateStatus();
+        // 重排会让列表容器整体重建，滚动位置可能被夹到一个中间值。
+        // 切页后统一回到顶部，避免"新列表停在旧列表的偏移量上"这种跳变。
+        RebuildList(resetScroll: true);
 
         // 切换分类超过一帧（约 16ms）就记一笔，便于定位卡顿到底来自数据还是渲染。
         var elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
         if (elapsedMs > 16)
         {
             Log.Warn($"切换分类耗时 {elapsedMs:0.0} ms（{_kindFilter}，{_store.Entries.Count} 条）");
-        }
-
-        // 视图刷新会让列表容器整体重建，滚动位置可能被夹到一个中间值。
-        // 切页后统一回到顶部，避免"新列表停在旧列表的偏移量上"这种跳变。
-        ResetScrollToTop();
-    }
-
-    private void ResetScrollToTop()
-    {
-        var viewer = FindListScrollViewer();
-        if (viewer is not null && viewer.VerticalOffset > 0)
-        {
-            viewer.ScrollToVerticalOffset(0);
         }
     }
 

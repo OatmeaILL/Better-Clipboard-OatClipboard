@@ -183,7 +183,7 @@ internal static class ClipboardWriter
                 data.SetData(DataFormats.FileDrop, existing);
                 data.SetData(PreferredDropEffectFormat, new MemoryStream(BitConverter.GetBytes(DropEffectCopy)));
                 message = existing.Length == all.Count
-                    ? L10n.F("clip.copiedFiles", existing.Length)
+                    ? L10n.NF(existing.Length, "clip.copiedFiles.one", "clip.copiedFiles", existing.Length)
                     : L10n.F("clip.copiedFilesPartial", existing.Length, all.Count - existing.Length);
                 return true;
 

@@ -289,7 +289,7 @@ public sealed class HistoryStore
         _entries.Remove(entry);
         _entries.Insert(FindInsertIndex(entry), entry);
         MarkDirty();
-        Log.Info(entry.IsPinned ? $"已置顶：{entry.Title}" : $"已取消置顶：{entry.Title}");
+        Log.Info(entry.IsPinned ? $"已置顶：{entry.LogTag}" : $"已取消置顶：{entry.LogTag}");
     }
 
     /// <summary>删除一条记录：移入回收站，缓存保留，可以恢复。</summary>
@@ -301,7 +301,7 @@ public sealed class HistoryStore
         }
 
         MarkDeleted(entry);
-        Log.Info($"已移入回收站：{entry.Title}");
+        Log.Info($"已移入回收站：{entry.LogTag}");
         Evict();
     }
 
@@ -320,7 +320,7 @@ public sealed class HistoryStore
         if (left == 0)
         {
             MarkDeleted(entry);
-            Log.Info($"记录中的文件已全部移除，整条移入回收站：{entry.Title}");
+            Log.Info($"记录中的文件已全部移除，整条移入回收站：{entry.LogTag}");
         }
         else
         {
@@ -346,7 +346,7 @@ public sealed class HistoryStore
         _entries.Remove(entry);
         _entries.Insert(FindInsertIndex(entry), entry);
         MarkDirty();
-        Log.Info($"已恢复：{entry.Title}");
+        Log.Info($"已恢复：{entry.LogTag}");
         EntryStateChanged?.Invoke();
     }
 
@@ -360,7 +360,7 @@ public sealed class HistoryStore
 
         DeleteEntryBlobs(entry);
         MarkDirty();
-        Log.Info($"已彻底删除：{entry.Title}");
+        Log.Info($"已彻底删除：{entry.LogTag}");
     }
 
     /// <summary>清空回收站，返回彻底删除的条数。</summary>
@@ -601,8 +601,14 @@ public sealed class HistoryStore
 
     private void Evict()
     {
+        // 三个上限都在循环条件里判断。先各算一次并随淘汰同步递减：
+        // 否则每删一条就把全表重扫一遍，历史接近上限时是 O(n²)。
+        var active = ActiveCount;
+        var deleted = DeletedCount;
+        var blobBytes = TotalBlobBytes();
+
         // 1. 回收站超限：彻底删除最旧的，缓存一并释放。
-        while (DeletedCount > TrashLimit)
+        while (deleted > TrashLimit)
         {
             var victim = _entries
                 .Where(entry => entry.IsDeleted)
@@ -615,10 +621,15 @@ public sealed class HistoryStore
             }
 
             Purge(victim);
+            deleted--;
+            if (victim.Kind == EntryKind.Image && victim.Blob is not null)
+            {
+                blobBytes -= victim.Bytes;
+            }
         }
 
         // 2. 活跃条目超限：最旧的未置顶条目移入回收站，置顶条目永不淘汰。
-        while (ActiveCount > Settings.MaxEntries)
+        while (active > Settings.MaxEntries)
         {
             var victim = _entries
                 .Where(entry => !entry.IsDeleted && !entry.IsPinned)
@@ -632,12 +643,14 @@ public sealed class HistoryStore
             }
 
             MarkDeleted(victim);
-            Log.Info($"超出容量上限，已移入回收站：{victim.Title}");
+            active--;
+            deleted++;
+            Log.Info($"超出容量上限，已移入回收站：{victim.LogTag}");
         }
 
         // 3. 缓存超限：先清回收站的图片，再清最旧的未置顶图片。
         // 只有自带缓存文件的位图条目才占空间，图片文件条目只存路径，不参与清理。
-        while (TotalBlobBytes() > Settings.MaxBlobBytes)
+        while (blobBytes > Settings.MaxBlobBytes)
         {
             var victim = _entries
                 .Where(entry => entry.IsDeleted && entry.Kind == EntryKind.Image && entry.Blob is not null)
@@ -654,7 +667,17 @@ public sealed class HistoryStore
             }
 
             Purge(victim);
-            Log.Info($"图片缓存超出上限，已彻底删除：{victim.Title}");
+            if (victim.IsDeleted)
+            {
+                deleted--;
+            }
+            else
+            {
+                active--;
+            }
+
+            blobBytes -= victim.Bytes;
+            Log.Info($"图片缓存超出上限，已彻底删除：{victim.LogTag}");
         }
     }
 

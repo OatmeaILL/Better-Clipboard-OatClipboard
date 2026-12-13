@@ -16,6 +16,7 @@
         FontFamily="{DynamicResource AppFont}"
         UseLayoutRounding="True"
         Deactivated="Window_Deactivated"
+        PreviewMouseDown="Window_PreviewMouseDown"
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <!--
@@ -28,7 +29,6 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
-        <ui:ThumbnailConverter x:Key="ThumbConverter" />
         <ui:FileIconConverter x:Key="FileIconConverter" />
         <ui:RelativeTimeConverter x:Key="RelativeTimeConverter" />
         <ui:StringEmptyToVisibilityConverter x:Key="EmptyToVisibilityConverter" />
@@ -83,6 +83,13 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+            <Style.Triggers>
+                <!-- 自定义模板不会自动变灰；日历翻月箭头到边界时靠这个看出已经点不动了。 -->
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.3" />
+                    <Setter Property="Cursor" Value="Arrow" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <!-- 顶部筛选页签：图标 + 悬停底色。选中指示条是独立元素，切换时平滑移动过去。 -->
@@ -130,6 +137,30 @@
             </Setter>
         </Style>
 
+        <!-- 日历按钮：和筛选页签同一套尺寸与悬停底色，但它不是筛选，不参与选中。 -->
+        <Style x:Key="TabButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="44" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <Border x:Name="HoverBg" CornerRadius="6" Margin="5,4" Background="Transparent" />
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Margin="0,-2,0,0" Opacity="0.6" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="HoverBg" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="EntryItemStyle" TargetType="ListBoxItem">
             <Setter Property="Height" Value="72" />
             <Setter Property="Margin" Value="0,0,0,6" />
@@ -137,6 +168,9 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <!-- 屏幕阅读器读标题和副标题，而不是把卡片里的几个 TextBlock 拼起来。 -->
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+            <Setter Property="AutomationProperties.HelpText" Value="{Binding DisplaySubtitle}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
@@ -151,6 +185,32 @@
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="Card" Property="Background" Value="{DynamicResource CardSelectedBrush}" />
                                 <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 日期标题行：紧凑、不可选中，点一下展开或收起这一天。高度要与 MainWindow.DayHeaderRowHeight 一致。 -->
+        <Style x:Key="DayHeaderItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Row" CornerRadius="6" Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -196,11 +256,21 @@
         </Style>
 
         <DataTemplate x:Key="EntryTemplate">
-            <Grid Background="Transparent" ToolTip="{Binding TooltipText}"
+            <Grid Background="Transparent"
                   PreviewMouseLeftButtonDown="Card_PreviewMouseLeftButtonDown"
                   MouseMove="Card_MouseMove"
                   MouseLeftButtonUp="Card_MouseLeftButtonUp"
                   MouseRightButtonUp="Card_MouseRightButtonUp">
+                <!--
+                  提示内容放在 ToolTip 里延迟绑定：直接绑到 ToolTip 属性时，每张卡片实化都会
+                  先生成一份 20 行 × 400 字符的字符串（缓存后常驻内存），展开几百条就是好几 MB。
+                  包进 ToolTip 后，只有真正悬停才求值。
+                -->
+                <Grid.ToolTip>
+                    <ToolTip>
+                        <TextBlock Text="{Binding TooltipText}" />
+                    </ToolTip>
+                </Grid.ToolTip>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -295,8 +365,9 @@
 
                             <!-- 预览图放在最上层：位图条目和"图片文件"条目都会显示缩略图，
                                  没有预览时它不渲染，下面的类型图标或系统图标自然露出来。 -->
-                            <Image Source="{Binding PreviewPath, Converter={StaticResource ThumbConverter}}"
-                                   Stretch="UniformToFill" />
+                            <!-- 异步取图：没命中缓存时后台解码，避免图片区滚动卡界面线程。 -->
+                            <ui:AsyncThumbnail SourcePath="{Binding PreviewPath}"
+                                               Stretch="UniformToFill" />
                         </Grid>
                     </Border>
 
@@ -312,7 +383,7 @@
                 <StackPanel Grid.Column="1" Margin="10,0,4,0" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Margin="0,2,0,0"
+                    <TextBlock Text="{Binding DisplaySubtitle}" FontSize="11" Margin="0,2,0,0"
                                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="15" MaxHeight="30"
                                Foreground="{DynamicResource TextSecondaryBrush}" />
                     <TextBlock FontSize="9.5" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
@@ -378,11 +449,16 @@
           切页重建十几个容器要 30-50ms；拆开后文本页能省掉大半元素。
         -->
         <DataTemplate x:Key="TextEntryTemplate">
-            <Grid Background="Transparent" ToolTip="{Binding TooltipText}"
+            <Grid Background="Transparent"
                   PreviewMouseLeftButtonDown="Card_PreviewMouseLeftButtonDown"
                   MouseMove="Card_MouseMove"
                   MouseLeftButtonUp="Card_MouseLeftButtonUp"
                   MouseRightButtonUp="Card_MouseRightButtonUp">
+                <Grid.ToolTip>
+                    <ToolTip>
+                        <TextBlock Text="{Binding TooltipText}" />
+                    </ToolTip>
+                </Grid.ToolTip>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -391,7 +467,7 @@
                 <StackPanel Grid.Column="0" Margin="10,0,4,0" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Margin="0,2,0,0"
+                    <TextBlock Text="{Binding DisplaySubtitle}" FontSize="11" Margin="0,2,0,0"
                                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="15" MaxHeight="30"
                                Foreground="{DynamicResource TextSecondaryBrush}" />
                     <TextBlock FontSize="9.5" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
@@ -434,9 +510,75 @@
             </Grid>
         </DataTemplate>
 
+        <!--
+          日期标题：上方一条细分隔线把相邻两天分开（第一组不画），箭头随展开状态转向，右侧是该日的条目数。
+          分隔线用 DividerBrush，深色主题下自动变成半透明白线，不额外处理。
+        -->
+        <DataTemplate x:Key="DayHeaderTemplate">
+            <Border CornerRadius="6" Cursor="Hand"
+                    PreviewMouseLeftButtonDown="DayHeader_PreviewMouseLeftButtonDown"
+                    MouseLeftButtonUp="DayHeader_MouseLeftButtonUp">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <!-- 非第一组用一条浅色分组条把相邻两天隔开；首组与列表顶部自然衔接。 -->
+                        <Setter Property="Background" Value="{DynamicResource ThumbBgBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsFirst}" Value="True">
+                                <Setter Property="Background" Value="Transparent" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <Grid Margin="0,2,0,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Path Grid.Column="0" Data="M 8,5 L 15,12 L 8,19" Width="10" Height="10"
+                          Margin="6,0,6,0" RenderTransformOrigin="0.5,0.5">
+                        <Path.Style>
+                            <Style TargetType="Path" BasedOn="{StaticResource IconPathStyle}">
+                                <Setter Property="RenderTransform">
+                                    <Setter.Value>
+                                        <RotateTransform Angle="0" />
+                                    </Setter.Value>
+                                </Setter>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+                                        <Setter Property="RenderTransform">
+                                            <Setter.Value>
+                                                <RotateTransform Angle="90" />
+                                            </Setter.Value>
+                                        </Setter>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Path.Style>
+                    </Path>
+
+                    <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBlock Grid.Column="3" Text="{Binding CountText}" FontSize="10.5" Margin="0,0,8,0"
+                               VerticalAlignment="Center" Foreground="{DynamicResource TextTertiaryBrush}" />
+                </Grid>
+            </Border>
+        </DataTemplate>
+
         <ui:EntryTemplateSelector x:Key="EntryTemplateSelector"
                                   TextTemplate="{StaticResource TextEntryTemplate}"
-                                  MediaTemplate="{StaticResource EntryTemplate}" />
+                                  MediaTemplate="{StaticResource EntryTemplate}"
+                                  HeaderTemplate="{StaticResource DayHeaderTemplate}" />
+
+        <ui:EntryContainerStyleSelector x:Key="EntryContainerStyleSelector"
+                                        CardStyle="{StaticResource EntryItemStyle}"
+                                        HeaderStyle="{StaticResource DayHeaderItemStyle}" />
     </Window.Resources>
 
     <!--
@@ -545,11 +687,141 @@
                 </RadioButton>
                 </StackPanel>
 
-                <RadioButton x:Name="TabTrash" Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="trash"
-                             HorizontalAlignment="Right" Checked="FilterTab_Checked" ToolTip="回收站">
-                    <Path Data="M 4,7 L 20,7 M 9,7 L 9,4.5 L 15,4.5 L 15,7 M 6.5,7 L 7.4,19.5 L 16.6,19.5 L 17.5,7 M 10,10.5 L 10,16.5 M 14,10.5 L 14,16.5"
-                          Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
-                </RadioButton>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="CalendarButton" Style="{StaticResource TabButtonStyle}" Click="Calendar_Click"
+                            Visibility="Collapsed" ToolTip="按日期跳转">
+                        <Path Data="M 4,7 A 2,2 0 0 1 6,5 L 18,5 A 2,2 0 0 1 20,7 L 20,19 A 2,2 0 0 1 18,21 L 6,21 A 2,2 0 0 1 4,19 Z M 4,10 L 20,10 M 8,3 L 8,7 M 16,3 L 16,7 M 8,14 L 8.01,14 M 12,14 L 12.01,14 M 16,14 L 16.01,14 M 8,17.5 L 8.01,17.5 M 12,17.5 L 12.01,17.5"
+                              Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
+                    </Button>
+
+                    <RadioButton x:Name="TabTrash" Style="{StaticResource FilterTabStyle}" GroupName="KindFilter" Tag="trash"
+                                 Checked="FilterTab_Checked" ToolTip="回收站">
+                        <Path Data="M 4,7 L 20,7 M 9,7 L 9,4.5 L 15,4.5 L 15,7 M 6.5,7 L 7.4,19.5 L 16.6,19.5 L 17.5,7 M 10,10.5 L 10,16.5 M 14,10.5 L 14,16.5"
+                              Style="{StaticResource IconPathStyle}" Width="16" Height="16" />
+                    </RadioButton>
+                </StackPanel>
+
+                <!--
+                  日期跳转：月历网格。每格上方是日号、下方是当天的记录数（替代农历位置），
+                  有记录的日子可点，点一下展开当天并滚过去；可翻到更早的月份查看。
+                -->
+                <Popup x:Name="CalendarPopup" Placement="Bottom" VerticalOffset="6" StaysOpen="False"
+                       AllowsTransparency="True" PopupAnimation="Fade" Closed="CalendarPopup_Closed"
+                       PlacementTarget="{Binding ElementName=CalendarButton}">
+                    <Border Width="268" Background="{DynamicResource MenuBgBrush}" BorderBrush="{DynamicResource PanelBorderBrush}"
+                            BorderThickness="1" CornerRadius="10" Padding="8,6,8,8">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Direction="270"
+                                              Opacity="{DynamicResource ShadowOpacity}" />
+                        </Border.Effect>
+                        <StackPanel>
+                            <!-- 月份标题与翻月 -->
+                            <Grid Margin="4,0,2,4">
+                                <TextBlock x:Name="CalendarMonthText" FontSize="12" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button x:Name="CalendarPrevButton" Style="{StaticResource IconButtonStyle}"
+                                            Width="24" Height="24" Click="CalendarPrev_Click" ToolTip="上个月">
+                                        <Path Data="M 14,6 L 8,12 L 14,18" Style="{StaticResource IconPathStyle}"
+                                              Width="10" Height="10" />
+                                    </Button>
+                                    <Button x:Name="CalendarNextButton" Style="{StaticResource IconButtonStyle}"
+                                            Width="24" Height="24" Click="CalendarNext_Click" ToolTip="下个月">
+                                        <Path Data="M 10,6 L 16,12 L 10,18" Style="{StaticResource IconPathStyle}"
+                                              Width="10" Height="10" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- 星期表头：周一为第一天 -->
+                            <ItemsControl x:Name="CalendarWeekDays" IsHitTestVisible="False" Margin="0,0,0,2">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="7" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" FontSize="10" HorizontalAlignment="Center"
+                                                   Foreground="{DynamicResource TextTertiaryBrush}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- 日期格子：第二行显示记录数，非本月的日子淡化，今天用强调色实底 -->
+                            <ItemsControl x:Name="CalendarCells">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="7" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Width="34" Height="36" Margin="1" CornerRadius="7"
+                                                MouseLeftButtonUp="CalendarCell_MouseLeftButtonUp">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="Transparent" />
+                                                    <Setter Property="Cursor" Value="Arrow" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasRecords}" Value="True">
+                                                            <Setter Property="Cursor" Value="Hand" />
+                                                        </DataTrigger>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding HasRecords}" Value="True" />
+                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+                                                        </MultiDataTrigger>
+                                                        <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Day}" FontSize="11.5" HorizontalAlignment="Center">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}" />
+                                                            <Setter Property="Opacity" Value="0.55" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsCurrentMonth}" Value="True">
+                                                                    <Setter Property="Opacity" Value="1" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding HasRecords}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                                    <Setter Property="Opacity" Value="1" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <TextBlock Text="{Binding CountText}" FontSize="8.5" HorizontalAlignment="Center"
+                                                           Margin="0,1,0,0">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Popup>
 
                 <!-- 选中指示条：独立元素，靠 RenderTransform 平滑移动到目标标签下方 -->
                 <Border x:Name="TabIndicator" Width="18" Height="2" CornerRadius="1"
@@ -564,9 +836,8 @@
             <!-- 历史列表 -->
             <Grid Grid.Row="2">
                 <ListBox x:Name="EntryList" Margin="12,2,8,0" Background="Transparent" BorderThickness="0"
-                         ItemsSource="{Binding Entries}"
                          ItemTemplateSelector="{StaticResource EntryTemplateSelector}"
-                         ItemContainerStyle="{StaticResource EntryItemStyle}"
+                         ItemContainerStyleSelector="{StaticResource EntryContainerStyleSelector}"
                          VirtualizingStackPanel.IsVirtualizing="True"
                          VirtualizingStackPanel.VirtualizationMode="Recycling"
                          VirtualizingStackPanel.ScrollUnit="Pixel"

@@ -77,9 +77,44 @@ public partial class GalleryWindow : Window
         TitleText.Text = entry.Title;
 
         Loaded += OnLoaded;
-        Closed += (_, _) => _closed = true;
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            L10n.LanguageChanged -= OnLanguageChanged;
+        };
         UpdatePinVisual();
         LoadNextBatch();
+
+        L10n.LanguageChanged += OnLanguageChanged;
+    }
+
+    /// <summary>
+    /// 切语言后重建卡片：文件名旁的"（已不存在）"和状态栏都要按新语言显示。
+    /// 重建到切换前已加载的数量，不把用户往回退；选中集合保留并恢复边框。
+    /// </summary>
+    private void OnLanguageChanged()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        var loaded = _shown;
+        ApplyLanguage();
+
+        Host.Children.Clear();
+        _tiles.Clear();
+        _moreTile = null;
+        _shown = 0;
+
+        var target = Math.Max(loaded, _batchSize);
+        do
+        {
+            LoadNextBatch();
+        }
+        while (_shown < target && _entry.Files is { Count: > 0 } files && _shown < files.Count);
+
+        RefreshSelectionVisuals();
     }
 
     /// <summary>按当前语言设置标题栏与两个按钮的提示。</summary>
@@ -623,7 +658,7 @@ public partial class GalleryWindow : Window
         var target = _targetWindow;
         var label = paths.Count == 1
             ? Path.GetFileName(paths[0])
-            : L10n.F("gallery.pasteMany", paths.Count);
+            : L10n.NF(paths.Count, "gallery.pasteMany.one", "gallery.pasteMany", paths.Count);
 
         // 先收窗口再粘贴，和主面板单击一致：焦点越早交还，Ctrl+V 越容易落到目标窗口。
         Close();
@@ -736,7 +771,7 @@ public partial class GalleryWindow : Window
     private void UpdatePinVisual()
     {
         var key = Topmost ? "AccentBrush" : "TextSecondaryBrush";
-        if (FindResource(key) is Brush brush)
+        if (TryFindResource(key) is Brush brush)
         {
             PinIcon.Stroke = brush;
             PinIcon.Fill = Topmost ? brush : null;

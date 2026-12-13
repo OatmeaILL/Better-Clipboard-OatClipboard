@@ -45,6 +45,27 @@ internal static class ThemeManager
                 }
             });
         };
+
+        // 高对比度是系统级开关，和浅色/深色不是一回事，必须单独监听。
+        SystemParameters.StaticPropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(SystemParameters.HighContrast))
+            {
+                return;
+            }
+
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    ApplyCurrent();
+                }
+                catch
+                {
+                    // 程序可能正在退出。
+                }
+            });
+        };
     }
 
     public static void SetMode(AppThemeMode mode)
@@ -67,8 +88,53 @@ internal static class ThemeManager
         _ => "system"
     };
 
-    private static void ApplyCurrent() =>
+    private static void ApplyCurrent()
+    {
+        // 高对比度优先于用户选的主题：自定义配色会破坏系统要求的对比度。
+        if (SystemParameters.HighContrast)
+        {
+            ApplyHighContrast();
+            return;
+        }
+
         Apply(Mode == AppThemeMode.System ? IsSystemDark() : Mode == AppThemeMode.Dark);
+    }
+
+    /// <summary>
+    /// 系统高对比度模式：整组换成系统颜色。分组条、次要文字这些自绘色
+    /// 在普通模式下没问题，但在高对比度下可能和背景糊在一起。
+    /// </summary>
+    private static void ApplyHighContrast()
+    {
+        var resources = Application.Current.Resources;
+        var background = SystemColors.WindowColor;
+
+        // 黑底/白底决定深色相关的判断（缩略图占位等）。
+        IsDark = background.R + background.G + background.B < 384;
+
+        SetColor(resources, "WindowBgBrush", background);
+        SetColor(resources, "CardBrush", background);
+        SetColor(resources, "CardHoverBrush", SystemColors.ControlColor);
+        SetColor(resources, "CardSelectedBrush", SystemColors.HighlightColor);
+        SetColor(resources, "HoverBrush", SystemColors.ControlColor);
+        SetColor(resources, "PressedBrush", SystemColors.ControlDarkColor);
+        SetColor(resources, "InputBgBrush", background);
+        SetColor(resources, "ThumbBgBrush", SystemColors.ControlColor);
+        SetColor(resources, "MenuBgBrush", background);
+        SetColor(resources, "PanelBorderBrush", SystemColors.WindowTextColor);
+        SetColor(resources, "DividerBrush", SystemColors.WindowTextColor, 0x60);
+        SetColor(resources, "TextPrimaryBrush", SystemColors.WindowTextColor);
+        SetColor(resources, "TextSecondaryBrush", SystemColors.GrayTextColor);
+        SetColor(resources, "TextTertiaryBrush", SystemColors.GrayTextColor);
+        SetColor(resources, "AccentBrush", SystemColors.HighlightColor);
+        SetColor(resources, "AccentSoftBrush", SystemColors.HighlightColor, 0x30);
+        SetColor(resources, "DangerBrush", SystemColors.HotTrackColor);
+        SetColor(resources, "ScrollThumbBrush", SystemColors.ControlDarkColor);
+        SetColor(resources, "ScrollThumbHoverBrush", SystemColors.ControlDarkDarkColor);
+        SetColor(resources, "OverlayBrush", Colors.Black, 0x80);
+        SetColor(resources, "OnAccentBrush", SystemColors.HighlightTextColor);
+        resources["ShadowOpacity"] = 0.35;
+    }
 
     private static void Apply(bool dark)
     {
@@ -132,6 +198,12 @@ internal static class ThemeManager
 
     private static void Set(ResourceDictionary resources, string key, byte r, byte g, byte b, byte alpha) =>
         resources[key] = new SolidColorBrush(Color.FromArgb(alpha, r, g, b));
+
+    private static void SetColor(ResourceDictionary resources, string key, Color color) =>
+        resources[key] = new SolidColorBrush(color);
+
+    private static void SetColor(ResourceDictionary resources, string key, Color color, byte alpha) =>
+        resources[key] = new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
 
     private static bool IsSystemDark()
     {

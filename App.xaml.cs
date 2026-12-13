@@ -240,6 +240,15 @@ public partial class App : Application
         Log.Info(enabled ? "已开启启动时清空未置顶历史" : "已关闭启动时清空未置顶历史");
     }
 
+    /// <summary>开关"自动折叠旧日期"并让主面板立刻按新设置重排。</summary>
+    public void SetAutoCollapseDays(bool enabled)
+    {
+        _settings.AutoCollapseDays = enabled;
+        _settings.Save();
+        Log.Info(enabled ? "已开启旧日期自动折叠" : "已关闭旧日期自动折叠");
+        _window?.RefreshDayGrouping();
+    }
+
     /// <summary>设置回收站保留天数并立即清理一次；0 表示不按时间清理。</summary>
     public void SetTrashRetentionDays(int days)
     {

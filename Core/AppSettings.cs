@@ -29,6 +29,17 @@ public sealed class AppSettings
     /// <summary>缩略图预览窗口每批加载多少项，点击省略号再加载下一批。</summary>
     public int PreviewBatchSize { get; set; } = 10;
 
+    /// <summary>
+    /// 把今天以前的条目按日期折叠成一行标题，只有点开才加载。关闭后恢复成一条到底的列表。
+    /// </summary>
+    public bool AutoCollapseDays { get; set; } = true;
+
+    /// <summary>
+    /// 用户点过的日期展开状态（键是 yyyy-MM-dd）。只存最近 60 天，
+    /// 重启后仍保持"哪几天是展开的"，而不是每次只留今天。
+    /// </summary>
+    public Dictionary<string, bool> DayStates { get; set; } = new();
+
     /// <summary>保留天数，0 表示不按时间清理。超期条目会移入回收站。</summary>
     public int RetentionDays { get; set; }
 
@@ -107,6 +118,15 @@ public sealed class AppSettings
 
         RetentionDays = Math.Clamp(RetentionDays, 0, 3650);
         TrashRetentionDays = Math.Clamp(TrashRetentionDays, 0, 3650);
+
+        // 配置可能被手改过，折叠状态最多留 90 条，避免无限增长。
+        if (DayStates.Count > 90)
+        {
+            DayStates = DayStates
+                .OrderByDescending(pair => pair.Key, StringComparer.Ordinal)
+                .Take(90)
+                .ToDictionary(pair => pair.Key, pair => pair.Value);
+        }
     }
 }
 

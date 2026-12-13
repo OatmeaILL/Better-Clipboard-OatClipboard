@@ -40,6 +40,7 @@ public partial class SettingsWindow : Window
         SelectTheme(ThemeManager.Mode);
         SelectHotkey(app.CurrentHotkey);
         SelectBatch(app.Settings.PreviewBatchSize);
+        AutoCollapseSwitch.IsChecked = app.Settings.AutoCollapseDays;
         StartupSwitch.IsChecked = app.IsStartupEnabled;
         WinVSwitch.IsChecked = app.Settings.OverrideWinV;
         RetentionBox.Text = app.Settings.RetentionDays.ToString();
@@ -154,6 +155,9 @@ public partial class SettingsWindow : Window
 
         BatchTitle.Text = L10n.T("set.batch");
         BatchHint.Text = L10n.T("set.batchHint");
+
+        AutoCollapseTitle.Text = L10n.T("set.autoCollapse");
+        AutoCollapseHint.Text = L10n.T("set.autoCollapseHint");
 
         CleanupTitle.Text = L10n.T("set.cleanup");
         CleanupHint.Text = L10n.T("set.cleanupHint");
@@ -298,6 +302,16 @@ public partial class SettingsWindow : Window
         }
 
         _app.SetPreviewBatchSize(size);
+    }
+
+    private void AutoCollapse_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        _app.SetAutoCollapseDays(AutoCollapseSwitch.IsChecked == true);
     }
 
     /// <summary>保留天数只允许数字，避免输入中文/符号后再去转换。</summary>
