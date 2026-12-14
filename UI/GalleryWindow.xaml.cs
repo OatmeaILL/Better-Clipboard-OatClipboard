@@ -34,6 +34,12 @@ public partial class GalleryWindow : Window
     /// <summary>打开面板前所在的窗口，粘贴时把焦点还给它。</summary>
     private readonly IntPtr _targetWindow;
 
+    /// <summary>打开图片预览的入口，由主面板提供，保证子窗口计数与去重统一。</summary>
+    private readonly Func<string, string, Window, Window?> _openImagePreview;
+
+    /// <summary>缩略图窗口自己打开的图片预览数量，大于 0 时失焦不自动关闭。</summary>
+    private int _openPreviewCount;
+
     /// <summary>路径 → 卡片，框选和批量操作都靠它定位。</summary>
     private readonly Dictionary<string, Border> _tiles = new(StringComparer.OrdinalIgnoreCase);
 
@@ -64,13 +70,15 @@ public partial class GalleryWindow : Window
     private bool _banding;
     private Point _bandStart;
 
-    public GalleryWindow(ClipboardEntry entry, int batchSize, HistoryStore store, IntPtr targetWindow)
+    public GalleryWindow(ClipboardEntry entry, int batchSize, HistoryStore store, IntPtr targetWindow,
+        Func<string, string, Window, Window?> openImagePreview)
     {
         InitializeComponent();
 
         _entry = entry;
         _store = store;
         _targetWindow = targetWindow;
+        _openImagePreview = openImagePreview;
         _batchSize = Math.Clamp(batchSize, 1, 200);
 
         ApplyLanguage();
@@ -602,6 +610,8 @@ public partial class GalleryWindow : Window
 
     private void ShowCardMenu(Border card)
     {
+        var path = (string)card.Tag;
+
         var menu = new ContextMenu
         {
             Style = (Style)FindResource("ContextMenuStyle"),
@@ -609,8 +619,14 @@ public partial class GalleryWindow : Window
             Placement = PlacementMode.Bottom
         };
 
+        // 图片多时，缩略图就是逐张预览的入口；非图片或文件已不存在时不显示。
+        if (FilePreview.CanPreview(path) && File.Exists(path))
+        {
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.previewImage"), () => PreviewImage(path)));
+        }
+
         menu.Items.Add(CreateMenuItem(L10n.T("menu.paste"), PasteSelected));
-        menu.Items.Add(CreateMenuItem(L10n.T("menu.open"), () => OpenPath((string)card.Tag)));
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.open"), () => OpenPath(path)));
         menu.Items.Add(new Separator());
         menu.Items.Add(CreateMenuItem(L10n.T("menu.saveAs"), SaveSelected));
         menu.Items.Add(CreateMenuItem(L10n.T("menu.removeFromRecord"), RemoveSelected));
@@ -619,6 +635,48 @@ public partial class GalleryWindow : Window
         _suppressAutoHide = true;
         menu.Closed += (_, _) => _suppressAutoHide = false;
         menu.IsOpen = true;
+    }
+
+    /// <summary>
+    /// 在缩略图窗口之上再开一层图片预览。预览窗以本窗口为 Owner，
+    /// 关闭本窗口时一起关闭；打开期间本窗口失焦也不自动退场。
+    /// </summary>
+    private void PreviewImage(string path)
+    {
+        // 先记一笔再开窗：图片窗口一激活就会让本窗口失焦，
+        // 等 Show 返回后再加计数已经来不及，窗口会在那一刻被自动关掉。
+        _openPreviewCount++;
+
+        Window? window;
+        try
+        {
+            window = _openImagePreview(path, Path.GetFileName(path), this);
+        }
+        catch
+        {
+            _openPreviewCount = Math.Max(0, _openPreviewCount - 1);
+            throw;
+        }
+
+        if (window is null)
+        {
+            _openPreviewCount = Math.Max(0, _openPreviewCount - 1);
+            return;
+        }
+
+        window.Closed += (_, _) =>
+        {
+            var autoClosed = window is ImageWindow { ClosedByDeactivation: true };
+            _openPreviewCount = Math.Max(0, _openPreviewCount - 1);
+
+            // 预览是被"点外面"带走的，本窗口此时也已经失焦，没有第二次 Deactivated 可等。
+            // 用户主动关预览（关闭按钮/Esc）时不会走到这里，缩略图窗口继续留着方便挑下一张。
+            if (autoClosed && _openPreviewCount == 0 && !IsActive &&
+                !_suppressAutoHide && !Topmost && !_closed && !_closing)
+            {
+                RequestClose();
+            }
+        };
     }
 
     private static MenuItem CreateMenuItem(string header, Action action)
@@ -781,7 +839,7 @@ public partial class GalleryWindow : Window
     /// <summary>非置顶时，点击窗口外（窗口失活）自动退场；有选中时先保留窗口。</summary>
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (Topmost || _closing || _closed || _suppressAutoHide)
+        if (Topmost || _closing || _closed || _suppressAutoHide || _openPreviewCount > 0)
         {
             return;
         }

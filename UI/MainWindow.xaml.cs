@@ -1119,6 +1119,14 @@ public partial class MainWindow : Window
 
         if (entry.HasFiles)
         {
+            // 单张图片可以直接预览；多张走"展开文件"，在缩略图里逐张预览。
+            if (entry.Kind == EntryKind.Images && entry.Files is { Count: 1 } only &&
+                FilePreview.CanPreview(only[0]) && File.Exists(only[0]))
+            {
+                menu.Items.Add(CreateMenuItem(L10n.T("menu.previewImage"),
+                    () => ShowImagePreview(only[0], Path.GetFileName(only[0]), this)));
+            }
+
             // 图片文件和普通文件共用同一套路径操作，区别只在文案。
             var label = entry.ItemCount > 1 ? L10n.T("menu.openFirst") : L10n.T("menu.open");
             menu.Items.Add(CreateMenuItem(label, () => OpenEntry(entry)));
@@ -1126,6 +1134,12 @@ public partial class MainWindow : Window
         }
         else if (entry.Kind == EntryKind.Image)
         {
+            if (entry.BlobFullPath is { } blob && File.Exists(blob))
+            {
+                menu.Items.Add(CreateMenuItem(L10n.T("menu.previewImage"),
+                    () => ShowImagePreview(blob, entry.Title, this)));
+            }
+
             menu.Items.Add(CreateMenuItem(L10n.T("menu.open"), () => OpenEntry(entry)));
         }
 
@@ -1220,7 +1234,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var window = new GalleryWindow(entry, _store.Settings.PreviewBatchSize, _store, _targetWindow)
+        var window = new GalleryWindow(entry, _store.Settings.PreviewBatchSize, _store, _targetWindow, ShowImagePreview)
         {
             WindowStartupLocation = WindowStartupLocation.Manual
         };
@@ -1234,6 +1248,43 @@ public partial class MainWindow : Window
         window.Show();
         ScreenPlacement.MakeNonTopmost(handle);
         window.Activate();
+    }
+
+    /// <summary>
+    /// 弹出图片预览窗。owner 是发起预览的窗口：主面板或缩略图窗口。
+    /// 预览窗设成它的 Owner，自然压在它上面并随它一起关闭。
+    /// 同一个文件只保留一个预览窗，重复请求时激活已经打开的那个。
+    /// </summary>
+    private Window? ShowImagePreview(string path, string title, Window owner)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            ShowToast(L10n.T("toast.fileGone"), true);
+            return null;
+        }
+
+        var key = "image:" + path.ToLowerInvariant();
+        if (TryActivateChild(key))
+        {
+            return null;
+        }
+
+        var window = new ImageWindow(path, title, owner)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+
+        RegisterChild(key, window);
+
+        var handle = new WindowInteropHelper(window).EnsureHandle();
+        var anchor = new WindowInteropHelper(owner).Handle;
+        ScreenPlacement.PlaceRightOf(handle, anchor, 6);
+
+        KeepOpenForChild();
+        window.Show();
+        ScreenPlacement.MakeNonTopmost(handle);
+        window.Activate();
+        return window;
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e)

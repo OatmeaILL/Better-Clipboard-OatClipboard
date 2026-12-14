@@ -63,9 +63,9 @@ public partial class SettingsWindow : Window
         }
 
         GeneralPage.Visibility = tag == "general" ? Visibility.Visible : Visibility.Collapsed;
-        BehaviorPage.Visibility = tag == "behavior" ? Visibility.Visible : Visibility.Collapsed;
-        ListPage.Visibility = tag == "list" ? Visibility.Visible : Visibility.Collapsed;
-        CleanupPage.Visibility = tag == "cleanup" ? Visibility.Visible : Visibility.Collapsed;
+        ShortcutsPage.Visibility = tag == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
+        DisplayPage.Visibility = tag == "display" ? Visibility.Visible : Visibility.Collapsed;
+        StoragePage.Visibility = tag == "storage" ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>从右侧轻微滑入并淡入，和文本预览、缩略图窗口保持一致。</summary>
@@ -151,9 +151,9 @@ public partial class SettingsWindow : Window
         CloseButton.ToolTip = L10n.T("tip.close");
 
         GeneralNav.Content = L10n.T("set.nav.general");
-        BehaviorNav.Content = L10n.T("set.nav.behavior");
-        ListNav.Content = L10n.T("set.nav.list");
-        CleanupNav.Content = L10n.T("set.nav.cleanup");
+        ShortcutsNav.Content = L10n.T("set.nav.shortcuts");
+        DisplayNav.Content = L10n.T("set.nav.display");
+        StorageNav.Content = L10n.T("set.nav.storage");
 
         LanguageTitle.Text = L10n.T("set.language");
         LanguageHint.Text = L10n.T("set.languageHint");

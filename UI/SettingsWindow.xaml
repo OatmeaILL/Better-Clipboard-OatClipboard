@@ -208,18 +208,18 @@
                 <StackPanel Grid.Column="0" Margin="10,4,0,0">
                     <RadioButton x:Name="GeneralNav" Content="常规" Tag="general" GroupName="SettingsPage"
                                  Style="{StaticResource NavRadioStyle}" Checked="Page_Checked" />
-                    <RadioButton x:Name="BehaviorNav" Content="使用方式" Tag="behavior" GroupName="SettingsPage"
+                    <RadioButton x:Name="ShortcutsNav" Content="快捷键" Tag="shortcuts" GroupName="SettingsPage"
                                  Style="{StaticResource NavRadioStyle}" Checked="Page_Checked" />
-                    <RadioButton x:Name="ListNav" Content="列表" Tag="list" GroupName="SettingsPage"
+                    <RadioButton x:Name="DisplayNav" Content="显示" Tag="display" GroupName="SettingsPage"
                                  Style="{StaticResource NavRadioStyle}" Checked="Page_Checked" />
-                    <RadioButton x:Name="CleanupNav" Content="清理" Tag="cleanup" GroupName="SettingsPage"
+                    <RadioButton x:Name="StorageNav" Content="存储" Tag="storage" GroupName="SettingsPage"
                                  Style="{StaticResource NavRadioStyle}" Checked="Page_Checked" />
                 </StackPanel>
 
                 <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                               Padding="12,4,14,18">
                     <Grid>
-                        <!-- 常规：语言、主题、开机启动 -->
+                        <!-- 常规：语言、主题、开机启动、低性能模式 -->
                         <StackPanel x:Name="GeneralPage">
                             <TextBlock x:Name="LanguageTitle" Text="语言" Style="{StaticResource SectionTitle}" />
                             <TextBlock x:Name="LanguageHint" Text="界面语言，立即生效。" Style="{StaticResource SectionHint}" />
@@ -258,12 +258,30 @@
                                 <ToggleButton x:Name="StartupSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
                                               VerticalAlignment="Center" Checked="Startup_Toggled" Unchecked="Startup_Toggled" />
                             </Grid>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="LowPerfTitle" Text="低性能模式" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock x:Name="LowPerfHint" Text="关闭平滑滚动与进出场动画、动画锁 60 帧，滚动时暂停加载缩略图，降低 CPU 与 GPU 占用。"
+                                               FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="LowPerfSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                              VerticalAlignment="Center" Checked="LowPerf_Toggled"
+                                              Unchecked="LowPerf_Toggled" />
+                            </Grid>
                         </StackPanel>
 
-                        <!-- 使用方式：快捷键、接管 Win+V -->
-                        <StackPanel x:Name="BehaviorPage" Visibility="Collapsed">
-                            <TextBlock x:Name="HotkeyTitle" Text="快捷键" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="HotkeyHint" Text="打开面板的全局热键。被其他程序占用时会自动换用下一个。" Style="{StaticResource SectionHint}" />
+                        <!-- 快捷键：打开面板的全局热键、接管 Win+V -->
+                        <StackPanel x:Name="ShortcutsPage" Visibility="Collapsed">
+                            <TextBlock x:Name="HotkeyTitle" Text="打开面板的快捷键" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="HotkeyHint" Text="被其他程序占用时会自动换用下一个组合。" Style="{StaticResource SectionHint}" />
                             <UniformGrid Columns="2" HorizontalAlignment="Left" Margin="0,0,0,12">
                                 <RadioButton x:Name="HotkeyAltV" Content="Alt + V" Tag="alt+v" GroupName="Hotkey"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
@@ -293,8 +311,8 @@
                             </Grid>
                         </StackPanel>
 
-                        <!-- 列表：自动折叠、缩略图批量 -->
-                        <StackPanel x:Name="ListPage" Visibility="Collapsed">
+                        <!-- 显示：自动折叠、缩略图批量 -->
+                        <StackPanel x:Name="DisplayPage" Visibility="Collapsed">
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -313,8 +331,8 @@
 
                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
 
-                            <TextBlock x:Name="BatchTitle" Text="缩略图预览每批数量" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="BatchHint" Text="预览窗口先加载这么多个，点省略号再加载下一批。" Style="{StaticResource SectionHint}" />
+                            <TextBlock x:Name="BatchTitle" Text="缩略图每批加载数量" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="BatchHint" Text="展开文件窗口先加载这么多个，点省略号（或滚到底）继续加载。" Style="{StaticResource SectionHint}" />
                             <StackPanel Orientation="Horizontal">
                                 <RadioButton x:Name="Batch5" Content="5" Tag="5" GroupName="Batch"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
@@ -325,33 +343,15 @@
                                 <RadioButton x:Name="Batch50" Content="50" Tag="50" GroupName="Batch"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
                             </StackPanel>
-
-                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
-
-                            <Grid Margin="0,0,0,4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock x:Name="LowPerfTitle" Text="低性能模式" Style="{StaticResource SectionTitle}" />
-                                    <TextBlock x:Name="LowPerfHint" Text="关闭平滑滚动与进出场动画、动画锁 60 帧，滚动时暂停加载缩略图，降低 CPU 与 GPU 占用。"
-                                               FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
-                                               Foreground="{DynamicResource TextTertiaryBrush}" />
-                                </StackPanel>
-                                <ToggleButton x:Name="LowPerfSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
-                                              VerticalAlignment="Center" Checked="LowPerf_Toggled"
-                                              Unchecked="LowPerf_Toggled" />
-                            </Grid>
                         </StackPanel>
 
-                        <!-- 清理：保留天数、回收站、启动清空 -->
-                        <StackPanel x:Name="CleanupPage" Visibility="Collapsed">
-                            <TextBlock x:Name="CleanupTitle" Text="历史清理" Style="{StaticResource SectionTitle}" />
+                        <!-- 存储：保留天数、回收站、启动清空 -->
+                        <StackPanel x:Name="StoragePage" Visibility="Collapsed">
+                            <TextBlock x:Name="CleanupTitle" Text="历史记录保留" Style="{StaticResource SectionTitle}" />
                             <TextBlock x:Name="CleanupHint" Text="超过保留天数的未置顶条目会自动移入回收站；回收站里超过保留天数的条目会被彻底删除。置顶条目不受影响。"
                                        Style="{StaticResource SectionHint}" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <TextBlock x:Name="RetentionLabel" Text="保留" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBlock x:Name="RetentionLabel" Text="保留天数" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <TextBox x:Name="RetentionBox" Style="{StaticResource SettingInputStyle}"
                                          LostFocus="Retention_LostFocus" KeyDown="Retention_KeyDown"
                                          PreviewTextInput="Retention_PreviewTextInput" ToolTip="0 表示不按时间清理" />
@@ -361,7 +361,7 @@
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <TextBlock x:Name="TrashRetentionLabel" Text="回收站保留" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBlock x:Name="TrashRetentionLabel" Text="回收站保留天数" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <TextBox x:Name="TrashRetentionBox" Style="{StaticResource SettingInputStyle}"
                                          LostFocus="TrashRetention_LostFocus" KeyDown="TrashRetention_KeyDown"
                                          PreviewTextInput="Retention_PreviewTextInput" ToolTip="0 表示不按时间清理回收站" />

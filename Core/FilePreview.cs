@@ -54,8 +54,9 @@ internal static class FilePreview
 
     /// <summary>
     /// 只读解码一张图片并按最长边缩小，失败返回 false。可在后台线程调用。
+    /// maxBytes 默认沿用缩略图的上限；图片预览器可以放宽，但仍要挡住异常大的文件。
     /// </summary>
-    public static bool TryDecode(string sourcePath, int maxSide, out BitmapSource image)
+    public static bool TryDecode(string sourcePath, int maxSide, out BitmapSource image, long maxBytes = MaxSourceBytes)
     {
         image = null!;
 
@@ -65,7 +66,7 @@ internal static class FilePreview
         }
 
         var info = new FileInfo(sourcePath);
-        if (!info.Exists || info.Length <= 0 || info.Length > MaxSourceBytes)
+        if (!info.Exists || info.Length <= 0 || info.Length > maxBytes)
         {
             return false;
         }
@@ -108,7 +109,78 @@ internal static class FilePreview
         bitmap.EndInit();
         bitmap.Freeze();
 
+        // 手机照片常用 EXIF Orientation 标记方向，WPF 解码器不会自动旋转。
+        // 在解码出口统一转正，缩略图与图片预览就都不会把竖拍照片横着显示。
+        var orientation = MayHaveExifOrientation(sourcePath) ? ReadOrientation(frame) : 1;
+        if (orientation is >= 2 and <= 8)
+        {
+            // 2/3/4 只翻转或旋转，尺寸不变；5~8 还要交换宽高。
+            double imageWidth = bitmap.PixelWidth;
+            double imageHeight = bitmap.PixelHeight;
+            var matrix = orientation switch
+            {
+                2 => new Matrix(-1, 0, 0, 1, imageWidth, 0),      // 水平翻转
+                3 => new Matrix(-1, 0, 0, -1, imageWidth, imageHeight), // 旋转 180°
+                4 => new Matrix(1, 0, 0, -1, 0, imageHeight),      // 垂直翻转
+                5 => new Matrix(0, 1, 1, 0, 0, 0),                 // 主对角线翻转
+                6 => new Matrix(0, 1, -1, 0, imageHeight, 0),      // 顺时针 90°
+                7 => new Matrix(0, -1, -1, 0, imageHeight, imageWidth), // 副对角线翻转
+                _ => new Matrix(0, -1, 1, 0, 0, imageWidth)        // 逆时针 90°
+            };
+
+            var transformed = new TransformedBitmap(bitmap, new MatrixTransform(matrix));
+            transformed.Freeze();
+            image = transformed;
+            return true;
+        }
+
         image = bitmap;
         return true;
+    }
+
+    /// <summary>
+    /// 只对可能带 EXIF 的格式查元数据。PNG/GIF/BMP 等格式查询会抛不支持异常，
+    /// 每次缩略图解码都走一遍异常开销没有意义。
+    /// </summary>
+    private static bool MayHaveExifOrientation(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".tif", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".tiff", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>读取 EXIF Orientation（1 为正常方向）；读不到就按正常方向处理。</summary>
+    private static int ReadOrientation(BitmapFrame frame)
+    {
+        try
+        {
+            if (frame.Metadata is not BitmapMetadata metadata)
+            {
+                return 1;
+            }
+
+            // JPEG 的 Orientation 在 app1/ifd 下；TIFF 等格式直接从 ifd 开始。
+            foreach (var query in new[] { "/app1/ifd/{ushort=274}", "/ifd/{ushort=274}" })
+            {
+                var value = metadata.GetQuery(query);
+                if (value is ushort orientation)
+                {
+                    return orientation;
+                }
+
+                if (value is int number)
+                {
+                    return number;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // 有的格式不支持元数据查询或读取，按正常方向处理即可。
+        }
+
+        return 1;
     }
 }

@@ -1,0 +1,436 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using OatClipboard.Core;
+
+namespace OatClipboard.UI;
+
+/// <summary>
+/// 图片预览：按原始像素显示，Ctrl + 滚轮缩放，拖动平移。
+/// 只读源文件或本程序的图片缓存，不做任何写操作。
+/// </summary>
+public partial class ImageWindow : Window
+{
+    private const double SlideInOffset = 36;
+
+    /// <summary>缩放到比像素还小很多没有意义；上限留给超大图在窗口里放大看细节。</summary>
+    private const double MinZoom = 0.02;
+    private const double MaxZoom = 8.0;
+
+    /// <summary>拖动时至少保留这么多像素的图片在视口里，避免把图拖丢。</summary>
+    private const double KeepVisible = 40;
+
+    /// <summary>同时最多解码两张，避免连开多个预览时一次性申请大块像素内存。</summary>
+    private static readonly SemaphoreSlim DecodeGate = new(2, 2);
+
+    private readonly string _path;
+    private readonly DateTime _shownAt = DateTime.UtcNow;
+
+    private BitmapSource? _source;
+    private double _fitZoom = 1;
+    private double _zoom = 1;
+    private bool _fitPending = true;
+    private bool _closing;
+    private bool _closed;
+
+    private LoadState _state = LoadState.Loading;
+
+    /// <summary>
+    /// 是否因为失焦被自动关掉（不是用户点关闭/Esc）。
+    /// 缩略图窗口据此决定：预览跟着外面一起退场时，自己也该退场。
+    /// </summary>
+    internal bool ClosedByDeactivation { get; private set; }
+
+    private bool _panning;
+    private Point _panOrigin;
+    private Vector _panStart;
+
+    private enum LoadState
+    {
+        Loading,
+        Ready,
+        Failed
+    }
+
+    /// <summary>
+    /// owner 是打开预览的窗口。设成 Owner 后，预览始终压在它上方，
+    /// 并随它一起关闭，不用再手动维护多层级窗口的置顶关系。
+    /// </summary>
+    public ImageWindow(string path, string title, Window? owner = null)
+    {
+        InitializeComponent();
+
+        _path = path;
+        TitleText.Text = title;
+
+        if (owner is { IsVisible: true })
+        {
+            Owner = owner;
+        }
+
+        ApplyLanguage();
+        UpdatePinVisual();
+        Loaded += OnLoaded;
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            L10n.LanguageChanged -= OnLanguageChanged;
+        };
+
+        L10n.LanguageChanged += OnLanguageChanged;
+        _ = LoadAsync();
+    }
+
+    /// <summary>切语言时只刷新标题栏、提示与状态文字，缩放比例保持不变。</summary>
+    private void OnLanguageChanged()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        ApplyLanguage();
+    }
+
+    private void ApplyLanguage()
+    {
+        Title = L10n.T("window.image");
+        PinButton.ToolTip = L10n.T("text.pin");
+        CloseButton.ToolTip = L10n.T("text.close");
+        HintText.Text = L10n.T("image.hint");
+        UpdateChrome();
+    }
+
+    private void UpdateChrome()
+    {
+        Message.Text = _state switch
+        {
+            LoadState.Failed => L10n.T("image.loadFailed"),
+            LoadState.Loading => L10n.T("image.loading"),
+            _ => string.Empty
+        };
+
+        Message.Visibility = _state == LoadState.Ready ? Visibility.Collapsed : Visibility.Visible;
+        Picture.Visibility = _state == LoadState.Ready ? Visibility.Visible : Visibility.Collapsed;
+        HintText.Visibility = _state == LoadState.Failed ? Visibility.Collapsed : Visibility.Visible;
+        UpdateStatusText();
+    }
+
+    /// <summary>右下角显示加载后的像素尺寸与缩放百分比；缩放时只更新这里。</summary>
+    private void UpdateStatusText()
+    {
+        if (_state != LoadState.Ready || _source is null)
+        {
+            StatusText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        StatusText.Visibility = Visibility.Visible;
+        StatusText.Text = L10n.F("image.status", _source.PixelWidth, _source.PixelHeight,
+            (int)Math.Round(_zoom * 100));
+    }
+
+    /// <summary>
+    /// 后台解码。上限比缩略图大得多，保证放大后仍有细节；
+    /// 大图只按最长边缩小，极端长条图也不会解出上亿像素。
+    /// </summary>
+    private async Task LoadAsync()
+    {
+        var dispatcher = Dispatcher;
+        BitmapSource? source = null;
+        try
+        {
+            await DecodeGate.WaitAsync();
+            try
+            {
+                var maxSide = PerformanceMode.Enabled ? 2048 : 4096;
+                source = await Task.Run(() =>
+                    FilePreview.TryDecode(_path, maxSide, out var bitmap, 64L * 1024 * 1024)
+                        ? bitmap
+                        : null);
+            }
+            finally
+            {
+                DecodeGate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"图片预览解码失败：{ex.GetType().Name}: {ex.Message}");
+        }
+
+        _ = dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            if (source is null)
+            {
+                _state = LoadState.Failed;
+                UpdateChrome();
+                return;
+            }
+
+            _source = source;
+
+            // 按像素尺寸排版，把图片自带的 DPI 元数据（照片常见 72/300 DPI）归一化：
+            // 否则 1 个像素会被当成 96/300 个 DIP，宽图会缩得很小，适配比例也对不上。
+            Picture.Width = source.PixelWidth;
+            Picture.Height = source.PixelHeight;
+            Picture.Source = source;
+            _state = LoadState.Ready;
+            UpdateChrome();
+            TryFit();
+        }));
+    }
+
+    /// <summary>按当前窗口大小算一次"刚好放下"的比例；拖动过缩放后不再自动重算。</summary>
+    private void TryFit()
+    {
+        if (!_fitPending || _source is null)
+        {
+            return;
+        }
+
+        var width = Viewport.ActualWidth;
+        var height = Viewport.ActualHeight;
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        // 留一点边距，图片贴着窗口边缘时看不出是否已经完整显示。
+        const double margin = 12;
+        var availableWidth = Math.Max(1, width - margin * 2);
+        var availableHeight = Math.Max(1, height - margin * 2);
+
+        _fitZoom = Math.Min(1, Math.Min(
+            availableWidth / _source.PixelWidth,
+            availableHeight / _source.PixelHeight));
+
+        _fitPending = false;
+        ApplyZoom(_fitZoom, null);
+    }
+
+    /// <summary>
+    /// 设置缩放比例。给了锚点时，让锚点下的像素在缩放前后保持不动，
+    /// 这样 Ctrl + 滚轮才是"围绕鼠标缩放"而不是永远围着窗口中心跳。
+    /// </summary>
+    private void ApplyZoom(double zoom, Point? anchor)
+    {
+        zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+
+        var center = new Point(Viewport.ActualWidth / 2, Viewport.ActualHeight / 2);
+        var focus = anchor ?? center;
+        var ratio = zoom / _zoom;
+
+        Pan.X = (focus.X - center.X) * (1 - ratio) + Pan.X * ratio;
+        Pan.Y = (focus.Y - center.Y) * (1 - ratio) + Pan.Y * ratio;
+
+        _zoom = zoom;
+        Zoom.ScaleX = zoom;
+        Zoom.ScaleY = zoom;
+        ClampPan();
+        UpdateStatusText();
+    }
+
+    /// <summary>把平移量限制在“图片至少留一部分在视口里”的范围内。</summary>
+    private void ClampPan()
+    {
+        var viewportWidth = Viewport.ActualWidth;
+        var viewportHeight = Viewport.ActualHeight;
+        if (viewportWidth <= 0 || viewportHeight <= 0 || Picture.ActualWidth <= 0)
+        {
+            return;
+        }
+
+        // 图片以视口中心为基准缩放和位移，边缘坐标 = 中心 + Pan ± 缩放后尺寸的一半。
+        var halfWidth = Picture.ActualWidth * _zoom / 2;
+        var halfHeight = Picture.ActualHeight * _zoom / 2;
+
+        var maxX = viewportWidth / 2 + halfWidth - KeepVisible;
+        var minX = KeepVisible - viewportWidth / 2 - halfWidth;
+        var maxY = viewportHeight / 2 + halfHeight - KeepVisible;
+        var minY = KeepVisible - viewportHeight / 2 - halfHeight;
+
+        Pan.X = Math.Clamp(Pan.X, minX, maxX);
+        Pan.Y = Math.Clamp(Pan.Y, minY, maxY);
+    }
+
+    private void ResetFit()
+    {
+        if (_source is null)
+        {
+            return;
+        }
+
+        // 双击是"还原"，除了缩放比例，平移量也要归零，否则图片会带着旧偏移回到适配大小。
+        Pan.X = 0;
+        Pan.Y = 0;
+        _fitPending = true;
+        TryFit();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        RootShift.X = SlideInOffset;
+        Root.Opacity = 0;
+
+        var slide = new DoubleAnimation(SlideInOffset, 0, TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        slide.Smooth();
+        slide.Completed += (_, _) =>
+        {
+            RootShift.BeginAnimation(TranslateTransform.XProperty, null);
+            RootShift.X = 0;
+        };
+
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+        fade.Smooth();
+        fade.Completed += (_, _) =>
+        {
+            Root.BeginAnimation(OpacityProperty, null);
+            Root.Opacity = 1;
+        };
+
+        RootShift.BeginAnimation(TranslateTransform.XProperty, slide);
+        Root.BeginAnimation(OpacityProperty, fade);
+
+        // 解码可能比窗口先完成，这里补一次适配。
+        TryFit();
+    }
+
+    private void Pin_Click(object sender, RoutedEventArgs e)
+    {
+        Topmost = !Topmost;
+        UpdatePinVisual();
+    }
+
+    private void UpdatePinVisual()
+    {
+        var key = Topmost ? "AccentBrush" : "TextSecondaryBrush";
+        if (TryFindResource(key) is Brush brush)
+        {
+            PinIcon.Stroke = brush;
+            PinIcon.Fill = Topmost ? brush : null;
+        }
+    }
+
+    /// <summary>非置顶时，点击窗口外（窗口失活）自动退场。</summary>
+    private void Window_Deactivated(object sender, EventArgs e)
+    {
+        if (Topmost || _closing || _closed)
+        {
+            return;
+        }
+
+        // 显示瞬间可能因父窗口让位而短暂失活，200ms 内不关，避免"一闪就没"和 Close 重入。
+        if ((DateTime.UtcNow - _shownAt).TotalMilliseconds < 200)
+        {
+            return;
+        }
+
+        ClosedByDeactivation = true;
+        RequestClose();
+    }
+
+    private void RequestClose()
+    {
+        if (_closing)
+        {
+            return;
+        }
+
+        _closing = true;
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsVisible)
+            {
+                Close();
+            }
+        }));
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => RequestClose();
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            RequestClose();
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>Ctrl + 滚轮缩放；不按 Ctrl 或鼠标不在图片区域时交给默认处理，避免误触。</summary>
+    private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_source is null ||
+            !Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ||
+            !Viewport.IsMouseOver)
+        {
+            return;
+        }
+
+        var factor = e.Delta > 0 ? 1.15 : 1 / 1.15;
+        ApplyZoom(_zoom * factor, e.GetPosition(Viewport));
+        e.Handled = true;
+    }
+
+    /// <summary>窗口拉伸后重新夹一次平移量，避免缩小窗口时图片留在视口外。</summary>
+    private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e) => ClampPan();
+
+    private void Viewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {        if (_source is null)
+        {
+            return;
+        }
+
+        // 双击回到适配窗口，方便把拖远或放大的图找回来。
+        if (e.ClickCount == 2)
+        {
+            ResetFit();
+            e.Handled = true;
+            return;
+        }
+
+        _panning = true;
+        _panOrigin = e.GetPosition(Viewport);
+        _panStart = new Vector(Pan.X, Pan.Y);
+        Viewport.CaptureMouse();
+        Viewport.Cursor = Cursors.SizeAll;
+        e.Handled = true;
+    }
+
+    private void Viewport_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_panning)
+        {
+            return;
+        }
+
+        var current = e.GetPosition(Viewport);
+        Pan.X = _panStart.X + (current.X - _panOrigin.X);
+        Pan.Y = _panStart.Y + (current.Y - _panOrigin.Y);
+        ClampPan();
+    }
+
+    private void Viewport_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_panning)
+        {
+            return;
+        }
+
+        _panning = false;
+        Viewport.ReleaseMouseCapture();
+        Viewport.Cursor = Cursors.Hand;
+    }
+}
