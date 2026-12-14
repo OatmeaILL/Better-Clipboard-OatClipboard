@@ -109,6 +109,12 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     public List<string>? Files { get; set; }
 
     /// <summary>
+    /// 大图只保留原文件引用、没有复制像素副本。
+    /// 界面据此显示"仅引用"标识，并在悬停提示里说明失效风险。
+    /// </summary>
+    public bool IsReferenceOnly { get; set; }
+
+    /// <summary>
     /// 文件类条目的预览缩略图文件名（位于 data/thumbs 下）。
     /// 取第一个能出缩略图的文件生成，为 null 时界面回退显示系统图标。
     /// </summary>
@@ -121,6 +127,10 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     /// <summary>带路径的条目数量，位图条目没有路径所以是 0。</summary>
     [JsonIgnore]
     public int ItemCount => Files?.Count ?? 0;
+
+    /// <summary>卡片元信息行里的"仅引用"短标记，带分隔符；不是这类条目时为空串。</summary>
+    [JsonIgnore]
+    public string ReferenceLabel => IsReferenceOnly ? " · " + L10n.T("card.referenceShort") : string.Empty;
 
     /// <summary>一次复制了多项时，卡片角标要显示数量。</summary>
     [JsonIgnore]
@@ -476,6 +486,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(FileStateText));
         OnPropertyChanged(nameof(TooltipText));
         OnPropertyChanged(nameof(DisplaySubtitle));
+        OnPropertyChanged(nameof(ReferenceLabel));
     }
 
     [JsonIgnore]
@@ -545,6 +556,13 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
             builder.Append(L10n.F("tooltip.more", Files.Count - shown));
         }
 
+        // 大图没有复制副本：说清楚为什么、以及什么时候会失效。
+        if (IsReferenceOnly)
+        {
+            builder.Append('\n');
+            builder.Append(L10n.T("tooltip.referenceOnly"));
+        }
+
         return builder.ToString();
     }
 
@@ -560,7 +578,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
             }
 
             _tooltipCache = Kind is EntryKind.Text or EntryKind.RichText && !string.IsNullOrEmpty(Text)
-                ? TruncateLines(Text, 20, 400)
+                ? TruncateLines(Text, 10, 120)
                 : null;
             _tooltipResolved = true;
             return _tooltipCache;

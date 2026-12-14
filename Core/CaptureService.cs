@@ -14,19 +14,40 @@ internal sealed class CaptureService
 
     private readonly HistoryStore _store;
 
+    /// <summary>补读间隔：截图工具先占住剪贴板再挂位图，第一次读取常常落空。</summary>
+    private static readonly int[] RetryDelaysMs = { 120, 300 };
+
+    /// <summary>每次剪切板事件递增；重试时比对，避免过期回填覆盖后面的复制。</summary>
+    private int _captureGeneration;
+
     public CaptureService(HistoryStore store) => _store = store;
 
     /// <summary>必须在 UI 线程调用。</summary>
     public void HandleClipboardUpdate()
     {
+        var generation = ++_captureGeneration;
+        Capture(generation, attempt: 0);
+    }
+
+    private void Capture(int generation, int attempt)
+    {
         var data = ClipboardCapture.TryGetDataObject();
         if (data is null)
         {
+            ScheduleRetry(generation, attempt);
             return;
         }
 
-        if (!ClipboardCapture.TryRead(data, out var draft, out var reason))
+        if (!ClipboardCapture.TryRead(data, out var draft, out var reason, out var retryable))
         {
+            // 只有图片格式却没读到内容，多半是来源还没把位图挂上去，隔一会儿再看。
+            // 补读成功时不再写"跳过"，日志里只留真正放弃的那一次。
+            if (retryable && attempt < RetryDelaysMs.Length)
+            {
+                ScheduleRetry(generation, attempt);
+                return;
+            }
+
             if (!string.IsNullOrEmpty(reason))
             {
                 Log.Info("跳过本次复制：" + reason);
@@ -35,6 +56,52 @@ internal sealed class CaptureService
             return;
         }
 
+        // 补读只用来补图片；期间用户可能又复制了别的内容，
+        // 那些内容会触发自己的事件，这里不重复入库。
+        if (attempt > 0 && draft.Kind != EntryKind.Image)
+        {
+            return;
+        }
+
+        Store(draft);
+    }
+
+    private void ScheduleRetry(int generation, int attempt)
+    {
+        if (attempt >= RetryDelaysMs.Length)
+        {
+            return;
+        }
+        var delay = RetryDelaysMs[attempt];
+        var nextAttempt = attempt + 1;
+
+        _ = Task.Delay(delay).ContinueWith(_ =>
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.HasShutdownStarted || generation != _captureGeneration)
+            {
+                return;
+            }
+
+            try
+            {
+                dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (generation == _captureGeneration)
+                    {
+                        Capture(generation, nextAttempt);
+                    }
+                }));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("安排剪切板补读失败", ex);
+            }
+        }, TaskScheduler.Default);
+    }
+
+    private void Store(CaptureDraft draft)
+    {
         if (draft.Kind != EntryKind.Image)
         {
             var stored = _store.AddOrBump(draft.ToEntry());
@@ -51,8 +118,19 @@ internal sealed class CaptureService
 
         Task.Run(() =>
         {
-            var bytes = pngBytes ?? ClipboardCapture.EncodePng(bitmap!);
-            return (Bytes: bytes, Hash: ClipboardCapture.HashBytes(bytes));
+            if (pngBytes is not null)
+            {
+                // PNG 分支原样保存字节（保留透明通道），哈希按像素算，
+                // 这样同一张图无论以 PNG 还是位图进来都落到同一个哈希。
+                var decoded = ClipboardCapture.DecodePng(pngBytes);
+                var pixelHash = decoded is null
+                    ? ClipboardCapture.HashBytes(pngBytes)
+                    : ClipboardCapture.HashPixels(decoded);
+                return (Bytes: pngBytes, Hash: pixelHash);
+            }
+
+            var bytes = ClipboardCapture.EncodePng(bitmap!);
+            return (Bytes: bytes, Hash: ClipboardCapture.HashPixels(bitmap!));
         }).ContinueWith(task =>
         {
             if (task.IsFaulted)

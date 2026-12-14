@@ -75,7 +75,7 @@ internal static class ImageBlobs
         return image;
     }
 
-    private static bool TryReadPngSize(byte[] bytes, out int width, out int height)
+    internal static bool TryReadPngSize(byte[] bytes, out int width, out int height)
     {
         width = 0;
         height = 0;

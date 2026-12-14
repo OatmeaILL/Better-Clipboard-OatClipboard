@@ -75,6 +75,7 @@ public static class L10n
         // 卡片
         ["card.pin"] = "置顶 / 取消置顶",
         ["card.more"] = "更多操作",
+        ["card.referenceShort"] = "仅引用",
         ["empty.history"] = "还没有历史记录，复制点什么试试",
         ["empty.trash"] = "回收站是空的",
         ["empty.noMatch"] = "没有匹配的记录",
@@ -226,6 +227,7 @@ public static class L10n
         ["fileState.missingAll"] = "源文件已不存在",
         ["fileState.missingSome"] = "{0} 项已不存在",
         ["tooltip.more"] = "…还有 {0} 项",
+        ["tooltip.referenceOnly"] = "这张图超过 16 MB，只记录了原文件位置，没有复制副本；原文件被移动或清理后，这条会失效。",
 
         // 相对时间
         ["time.justNow"] = "刚刚",
@@ -312,6 +314,7 @@ public static class L10n
         // Cards
         ["card.pin"] = "Pin / unpin",
         ["card.more"] = "More actions",
+        ["card.referenceShort"] = "Reference",
         ["empty.history"] = "No history yet — copy something to get started",
         ["empty.trash"] = "Trash is empty",
         ["empty.noMatch"] = "No matching entries",
@@ -463,6 +466,7 @@ public static class L10n
         ["fileState.missingAll"] = "Source files missing",
         ["fileState.missingSome"] = "{0} missing",
         ["tooltip.more"] = "…and {0} more",
+        ["tooltip.referenceOnly"] = "This image is over 16 MB, so only the original file is referenced — no copy is stored. The entry stops working if the file is moved or deleted.",
 
         // Relative time
         ["time.justNow"] = "just now",

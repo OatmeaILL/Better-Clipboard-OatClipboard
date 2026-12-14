@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace OatClipboard.Core;
@@ -22,6 +23,12 @@ internal sealed class CaptureDraft
     /// <summary>已冻结的位图，可在后台线程编码。</summary>
     public BitmapSource? Bitmap;
 
+    /// <summary>图片分辨率超过上限被拒收：这类失败重试也没用。</summary>
+    public bool TooLarge;
+
+    /// <summary>大图只保留文件引用，没有复制像素副本。</summary>
+    public bool ReferenceOnly;
+
     public ClipboardEntry ToEntry() => new()
     {
         Kind = Kind,
@@ -31,6 +38,7 @@ internal sealed class CaptureDraft
         Files = Files,
         Bytes = Bytes,
         Hash = Hash,
+        IsReferenceOnly = ReferenceOnly,
         CreatedUtc = DateTime.UtcNow
     };
 }
@@ -60,6 +68,13 @@ internal static class ClipboardCapture
     private const int MaxStoredRtfChars = 512 * 1024;
     private const long MaxImageBytes = 64L * 1024 * 1024;
 
+    /// <summary>
+    /// 超过这个像素数直接跳过。Bgra32 下 64 MP 约 256 MB，
+    /// 再往上光是一份独立副本就上 GB，编码时会直接把进程撑爆。
+    /// 8K（33 MP）仍在上限内，普通截图远低于它。
+    /// </summary>
+    private const long MaxImagePixels = 64_000_000;
+
     /// <summary>超过这个数量只记日志，仍然完整保存路径，避免丢失用户的复制内容。</summary>
     private const int LargeFileListThreshold = 2000;
 
@@ -83,10 +98,11 @@ internal static class ClipboardCapture
         return null;
     }
 
-    public static bool TryRead(IDataObject data, out CaptureDraft draft, out string reason)
+    public static bool TryRead(IDataObject data, out CaptureDraft draft, out string reason, out bool retryable)
     {
         draft = new CaptureDraft();
         reason = string.Empty;
+        retryable = false;
 
         try
         {
@@ -124,7 +140,19 @@ internal static class ClipboardCapture
 
             if (string.IsNullOrEmpty(text))
             {
-                reason = "内容为空或格式不受支持";
+                // 带上实际格式：截图工具偶尔只给位图，格式列表能直接说明是哪一种没读到。
+                if (draft.TooLarge)
+                {
+                    reason = "图片分辨率过大，已跳过";
+                }
+                else
+                {
+                    reason = hasImage
+                        ? "只有图片数据但读取失败（格式：" + SafeFormats(data) + "）"
+                        : "内容为空或格式不受支持（格式：" + SafeFormats(data) + "）";
+                    retryable = hasImage;
+                }
+
                 return false;
             }
 
@@ -166,6 +194,58 @@ internal static class ClipboardCapture
     public static string HashBytes(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     public static string HashText(string text) => HashBytes(Encoding.UTF8.GetBytes(text));
+
+    /// <summary>
+    /// 按像素算哈希，而不是按编码后的字节：同一张图可能以 DIB、PNG 两种编码进来，
+    /// 字节不同但内容一致，只有按像素算才能去重。
+    /// 统一按 Bgra32 处理：位图路径本来没有 alpha（拷成 Bgr32 后 alpha 视为 255），
+    /// 带透明通道的 PNG 仍能在哈希里保留差异。
+    /// 分块读取，单次缓冲控制在 80 KB 以内：整张图的像素缓冲会直接进大对象堆，
+    /// 一张 4K 图就是 33 MB，正是复制大图时内存骤升的主要来源。
+    /// </summary>
+    public static string HashPixels(BitmapSource source)
+    {
+        var normalized = source.Format == PixelFormats.Bgra32
+            ? source
+            : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+
+        var width = normalized.PixelWidth;
+        var height = normalized.PixelHeight;
+        var stride = width * 4;
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(BitConverter.GetBytes(width));
+        hash.AppendData(BitConverter.GetBytes(height));
+
+        var rowsPerChunk = Math.Max(1, 80_000 / stride);
+        var buffer = new byte[stride * Math.Min(rowsPerChunk, height)];
+
+        for (var y = 0; y < height; y += rowsPerChunk)
+        {
+            var rows = Math.Min(rowsPerChunk, height - y);
+            normalized.CopyPixels(new Int32Rect(0, y, width, rows), buffer, stride, 0);
+            hash.AppendData(buffer, 0, rows * stride);
+        }
+
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    /// <summary>把 PNG 字节解码成可跨线程使用的位图；失败返回 null，由调用方回退到字节哈希。</summary>
+    public static BitmapSource? DecodePng(byte[] bytes)
+    {
+        try
+        {
+            using var stream = new MemoryStream(bytes);
+            var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            frame.Freeze();
+            return frame;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("解码 PNG 失败：" + ex.Message);
+            return null;
+        }
+    }
 
     private static bool TryReadFiles(IDataObject data, CaptureDraft draft)
     {
@@ -234,12 +314,28 @@ internal static class ClipboardCapture
         draft.Kind = files.All(FilePreview.CanPreview) ? EntryKind.Images : EntryKind.Files;
         draft.Files = files;
         draft.Hash = HashText(builder.ToString());
+
+        // 单张大图哪怕没有位图副本，也只是"引用"：界面要标出来，提示里说明失效风险。
+        if (files.Count == 1 && draft.Kind == EntryKind.Images && IsLargeFile(files[0]))
+        {
+            draft.ReferenceOnly = true;
+        }
+
         return true;
     }
 
     /// <summary>
-    /// 判断是否应该放弃"文件路径"改存图片：仅在只有一个文件、它是图片、
-    /// 而且位于临时目录，同时剪贴板确实提供了图像数据时才成立。
+    /// 超过这个体积的单张图片只保留文件引用，不再复制像素：
+    /// 复制一份要多占同样大小的缓存，还要额外解码 + 编码，收益抵不上成本。
+    /// 代价是源文件被移动或清理后条目会失效，界面会显示"仅引用"并在提示里说明。
+    /// </summary>
+    private const long LargeReferenceBytes = 16L * 1024 * 1024;
+
+    /// <summary>
+    /// 判断是否应该放弃"文件路径"改存图片：只有一个图片文件，
+    /// 且剪贴板同时提供了图像数据（截图工具、聊天软件都这么做）。
+    /// 这些路径通常是对方的临时缓存，随时会被清理，存像素才持久；
+    /// 动图例外——像素化就只剩第一帧，宁可保留路径。
     /// </summary>
     private static bool ShouldPreferImageDraft(CaptureDraft draft, IDataObject data)
     {
@@ -248,27 +344,84 @@ internal static class ClipboardCapture
             return false;
         }
 
-        var path = files[0];
-        if (!FilePreview.CanPreview(path) || !IsTemporaryFile(path))
+        if (!FilePreview.CanPreview(files[0]) || IsAnimatedImage(files[0]))
         {
+            return false;
+        }
+
+        if (IsLargeFile(files[0]))
+        {
+            draft.ReferenceOnly = true;
             return false;
         }
 
         return data.GetDataPresent(DataFormats.Bitmap, true) || data.GetDataPresent(PngFormat, true);
     }
 
-    private static bool IsTemporaryFile(string path)
+    private static bool IsLargeFile(string path)
     {
         try
         {
-            var temp = Path.GetTempPath();
-            return !string.IsNullOrEmpty(temp) &&
-                   path.StartsWith(temp, StringComparison.OrdinalIgnoreCase);
+            var info = new FileInfo(path);
+            return info.Exists && info.Length > LargeReferenceBytes;
         }
         catch
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 按文件内容判断是不是动图，不能只看扩展名：
+    /// 聊天软件的动图缓存常把 APNG 存成 .png，扩展名看不出来。
+    /// </summary>
+    private static bool IsAnimatedImage(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var header = new byte[16];
+            var read = stream.Read(header, 0, header.Length);
+            if (read < 6)
+            {
+                return false;
+            }
+
+            // GIF87a / GIF89a
+            if (header[0] == 'G' && header[1] == 'I' && header[2] == 'F')
+            {
+                return true;
+            }
+
+            // APNG：PNG 里带 acTL 块
+            if (read >= 8 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47)
+            {
+                return ContainsAscii(stream, "acTL");
+            }
+
+            // 动画 WebP：RIFF....WEBP 且带 ANIM 块
+            if (read >= 12 && header[0] == 'R' && header[1] == 'I' && header[2] == 'F' && header[3] == 'F' &&
+                header[8] == 'W' && header[9] == 'E' && header[10] == 'B' && header[11] == 'P')
+            {
+                return ContainsAscii(stream, "ANIM");
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>在文件开头 64 KB 内查找 ASCII 标记；只用于判断动画，不解析完整格式。</summary>
+    private static bool ContainsAscii(Stream stream, string token)
+    {
+        stream.Position = 0;
+        var buffer = new byte[64 * 1024];
+        var read = stream.Read(buffer, 0, buffer.Length);
+        var pattern = Encoding.ASCII.GetBytes(token);
+        return buffer.AsSpan(0, read).IndexOf(pattern) >= 0;
     }
 
     private static bool TryReadImage(IDataObject data, CaptureDraft draft)
@@ -278,46 +431,90 @@ internal static class ClipboardCapture
         var png = TryReadPng(data);
         if (png is not null)
         {
+            // PNG 头里有宽高：字节很小但分辨率离谱的图同样不能收。
+            if (ImageBlobs.TryReadPngSize(png, out var pngWidth, out var pngHeight) &&
+                (long)pngWidth * pngHeight > MaxImagePixels)
+            {
+                draft.TooLarge = true;
+                Log.Warn($"图片分辨率过大（{pngWidth}×{pngHeight}），已跳过");
+                return false;
+            }
+
             draft.PngBytes = png;
             draft.Bytes = png.LongLength;
             draft.Hash = HashBytes(png);
             return true;
         }
 
+        // 截图工具（QQ、微信等）常在设置完剪贴板后仍占着数据源，
+        // 紧接着的跨进程取图会以"应用程序忙"失败；隔一会儿再取通常就好了。
+        // 只失败一次就放弃的话，这张图不会再有第二次事件，等于永久丢失。
         BitmapSource? source = null;
-        try
-        {
-            source = data.GetData(DataFormats.Bitmap, true) as BitmapSource;
-        }
-        catch
-        {
-            // 继续尝试下面的兜底读取。
-        }
+        string? lastError = null;
 
-        if (source is null)
+        // 只多试一次、等 40ms：更长的等待交给 CaptureService 的补读，
+        // 避免在一次事件里长时间占用 UI 线程。
+        for (var attempt = 1; attempt <= 2 && source is null; attempt++)
         {
             try
             {
-                source = Clipboard.GetImage();
+                source = data.GetData(DataFormats.Bitmap, true) as BitmapSource;
             }
-            catch
+            catch (Exception ex)
             {
-                // 保持 source 为空。
+                lastError = ex.Message;
+            }
+
+            if (source is null)
+            {
+                try
+                {
+                    source = Clipboard.GetImage();
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex.Message;
+                }
+            }
+
+            if (source is null && attempt < 2)
+            {
+                Thread.Sleep(40);
             }
         }
 
         if (source is null)
         {
+            // 两次都失败才留一行日志；逐次记录会让一次失败刷出好几行。
+            if (lastError is not null)
+            {
+                Log.Warn("读取剪贴板图片失败：" + lastError);
+            }
+
             return false;
         }
 
-        if (source.IsFrozen)
+        // 先按分辨率拦一次，避免为一个上亿像素的位图再拷一份、再编码一次。
+        if ((long)source.PixelWidth * source.PixelHeight > MaxImagePixels)
         {
-            draft.Bitmap = source;
-            return true;
+            draft.TooLarge = true;
+            Log.Warn($"图片分辨率过大（{source.PixelWidth}×{source.PixelHeight}），已跳过");
+            return false;
         }
 
-        // 未冻结的位图绑定在当前线程，只能在 UI 线程立刻编码。
+        // 剪贴板位图可能在事件返回后失效，先在自己这边拷一份独立像素；
+        // 顺带丢掉 alpha：CF_BITMAP/CF_DIB 本身没有 alpha，微信会写出全 0 的假 alpha，
+        // 原样编码就会得到全透明 PNG，粘贴出来是空白。
+        try
+        {
+            draft.Bitmap = DetachOpaque(source);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("复制剪贴板位图失败，改为当前线程编码：" + ex.Message);
+        }
+
         try
         {
             draft.PngBytes = EncodePng(source);
@@ -330,6 +527,20 @@ internal static class ClipboardCapture
             Log.Error("编码图片失败", ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// 把位图拷成不带 alpha 的独立副本。丢 alpha 是有意的：
+    /// CF_BITMAP / CF_DIB 不携带 alpha，部分工具（微信）写出的 DIBV5 alpha 全是 0，
+    /// 若保留就会得到一张全透明图。真正需要透明的图片通常同时提供 PNG 格式，
+    /// 走的是另一条分支，不受影响。
+    /// </summary>
+    private static BitmapSource DetachOpaque(BitmapSource source)
+    {
+        var converted = new FormatConvertedBitmap(source, PixelFormats.Bgr32, null, 0);
+        var copy = new WriteableBitmap(converted);
+        copy.Freeze();
+        return copy;
     }
 
     private static byte[]? TryReadPng(IDataObject data)
@@ -447,4 +658,19 @@ internal static class ClipboardCapture
         stream.CopyTo(buffer);
         return buffer.ToArray();
     }
+
+    /// <summary>枚举格式只用于日志，本身失败不应影响主流程。</summary>
+    private static string SafeFormats(IDataObject data)
+    {
+        try
+        {
+            var formats = data.GetFormats(false);
+            return formats.Length == 0 ? "无" : string.Join(", ", formats);
+        }
+        catch
+        {
+            return "无法枚举";
+        }
+    }
+
 }

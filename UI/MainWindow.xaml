@@ -268,7 +268,8 @@
                 -->
                 <Grid.ToolTip>
                     <ToolTip>
-                        <TextBlock Text="{Binding TooltipText}" />
+                        <!-- 路径和说明都可能很长：限宽 + 自动换行，否则提示框会横向拉出屏幕被裁掉。 -->
+                        <TextBlock Text="{Binding TooltipText}" TextWrapping="Wrap" MaxWidth="420" />
                     </ToolTip>
                 </Grid.ToolTip>
                 <Grid.ColumnDefinitions>
@@ -388,7 +389,7 @@
                                Foreground="{DynamicResource TextSecondaryBrush}" />
                     <TextBlock FontSize="9.5" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource TextTertiaryBrush}">
-                        <Run Text="{Binding KindText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding CreatedUtc, Mode=OneWay, Converter={StaticResource RelativeTimeConverter}}" /><Run Text=" · " /><Run Text="{Binding SizeText, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding FileStateText, Mode=OneWay}" Foreground="{DynamicResource DangerBrush}" />
+                        <Run Text="{Binding KindText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding CreatedUtc, Mode=OneWay, Converter={StaticResource RelativeTimeConverter}}" /><Run Text=" · " /><Run Text="{Binding SizeText, Mode=OneWay}" /><Run Text="{Binding ReferenceLabel, Mode=OneWay}" Foreground="{DynamicResource AccentBrush}" /><Run Text=" " /><Run Text="{Binding FileStateText, Mode=OneWay}" Foreground="{DynamicResource DangerBrush}" />
                     </TextBlock>
                 </StackPanel>
 
@@ -456,7 +457,8 @@
                   MouseRightButtonUp="Card_MouseRightButtonUp">
                 <Grid.ToolTip>
                     <ToolTip>
-                        <TextBlock Text="{Binding TooltipText}" />
+                        <!-- 路径和说明都可能很长：限宽 + 自动换行，否则提示框会横向拉出屏幕被裁掉。 -->
+                        <TextBlock Text="{Binding TooltipText}" TextWrapping="Wrap" MaxWidth="420" />
                     </ToolTip>
                 </Grid.ToolTip>
                 <Grid.ColumnDefinitions>
