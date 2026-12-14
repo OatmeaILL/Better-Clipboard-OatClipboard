@@ -848,6 +848,7 @@
                          ScrollViewer.CanContentScroll="True"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.ScrollChanged="EntryList_ScrollChanged"
                          PreviewMouseWheel="EntryList_PreviewMouseWheel" />
 
                 <TextBlock x:Name="EmptyHint" Text="还没有历史记录" FontSize="12" Visibility="Collapsed"

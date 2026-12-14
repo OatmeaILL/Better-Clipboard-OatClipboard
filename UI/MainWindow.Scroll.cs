@@ -44,6 +44,15 @@ public partial class MainWindow
             return;
         }
 
+        // 低性能模式：不做缓动，直接跳到目标位置，省掉整段动画的逐帧重绘。
+        if (PerformanceMode.Enabled)
+        {
+            viewer.ScrollToVerticalOffset(
+                Math.Clamp(viewer.VerticalOffset - e.Delta / 120.0 * WheelStep, 0, viewer.ScrollableHeight));
+            e.Handled = true;
+            return;
+        }
+
         // 滚轮接手后不再关心跳转对位。
         _scrollAnchorItem = null;
 
@@ -106,6 +115,15 @@ public partial class MainWindow
     {
         StopScrollAnimation();
         CorrectScrollAnchor();
+    }
+
+    /// <summary>记录滚动活动：低性能模式据此在滚动期间推迟解码缩略图。</summary>
+    private void EntryList_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.VerticalChange != 0 || e.ExtentHeightChange != 0)
+        {
+            ScrollActivity.Note();
+        }
     }
 
     /// <summary>

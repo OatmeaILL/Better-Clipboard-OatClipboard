@@ -23,6 +23,7 @@ Win+V sometimes drops entries for no obvious reason. OatClipboard writes every c
 - Light, dark, or follow-system theme
 - Chinese and English interface, switchable in settings
 - Long text opens in its own window; `Ctrl` + wheel changes the font size
+- Low performance mode: no scroll or transition animation, animations capped at 60 fps, thumbnails deferred while scrolling
 
 ### Grouped by day, calendar jump
 

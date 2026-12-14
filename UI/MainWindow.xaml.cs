@@ -446,9 +446,20 @@ public partial class MainWindow : Window
         _suppressAutoHide = _openChildCount > 0;
         Show();
         RefreshEntries();
-        PrewarmThumbnails();
 
-        StartEnterAnimation();
+        if (PerformanceMode.Enabled)
+        {
+            // 低性能模式：跳过缩略图预取与入场动画，直接以最终状态出现。
+            Panel.BeginAnimation(OpacityProperty, null);
+            Panel.Opacity = 1;
+            _panelShift.Y = 0;
+        }
+        else
+        {
+            PrewarmThumbnails();
+            StartEnterAnimation();
+        }
+
         UpdateTabIndicator(false);
         Activate();
         FocusList();
@@ -464,6 +475,14 @@ public partial class MainWindow : Window
     {
         if (!IsVisible || _isHiding)
         {
+            return;
+        }
+
+        if (PerformanceMode.Enabled)
+        {
+            // 低性能模式：不做退场动画，直接隐藏。
+            CalendarPopup.IsOpen = false;
+            FinishHide();
             return;
         }
 

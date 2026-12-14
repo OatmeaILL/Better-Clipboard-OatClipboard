@@ -66,6 +66,12 @@ internal sealed class ScrollClock : IDisposable
     /// <summary>按窗口所在显示器的刷新率定节拍。60Hz 就走 60，高刷最多压到 8ms（约 125fps）。</summary>
     private int ComputeIntervalMs()
     {
+        // 低性能模式：滚动节拍也锁到 60 帧，避免高刷屏上每 8ms 就改一次偏移量。
+        if (PerformanceMode.Enabled)
+        {
+            return 16;
+        }
+
         var hz = 60;
         try
         {

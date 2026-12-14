@@ -325,6 +325,24 @@
                                 <RadioButton x:Name="Batch50" Content="50" Tag="50" GroupName="Batch"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
                             </StackPanel>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="LowPerfTitle" Text="低性能模式" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock x:Name="LowPerfHint" Text="关闭平滑滚动与进出场动画、动画锁 60 帧，滚动时暂停加载缩略图，降低 CPU 与 GPU 占用。"
+                                               FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="LowPerfSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                              VerticalAlignment="Center" Checked="LowPerf_Toggled"
+                                              Unchecked="LowPerf_Toggled" />
+                            </Grid>
                         </StackPanel>
 
                         <!-- 清理：保留天数、回收站、启动清空 -->

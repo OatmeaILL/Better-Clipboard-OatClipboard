@@ -35,6 +35,12 @@ public sealed class AppSettings
     public bool AutoCollapseDays { get; set; } = true;
 
     /// <summary>
+    /// 低性能模式：关闭平滑滚动与进出场动画，滚动期间不加载缩略图。
+    /// 给低配机器或远程桌面用，默认关闭。
+    /// </summary>
+    public bool LowPerformanceMode { get; set; }
+
+    /// <summary>
     /// 用户点过的日期展开状态（键是 yyyy-MM-dd）。只存最近 60 天，
     /// 重启后仍保持"哪几天是展开的"，而不是每次只留今天。
     /// </summary>

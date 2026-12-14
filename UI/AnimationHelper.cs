@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Media.Animation;
+using OatClipboard.Core;
 
 namespace OatClipboard.UI;
 
@@ -35,6 +36,12 @@ internal static class AnimationHelper
     /// </summary>
     public static bool AnimationsEnabled => SystemParameters.ClientAreaAnimation;
 
+    /// <summary>
+    /// 低性能模式下的帧率上限。高刷屏上逐帧重绘的代价不小，
+    /// 锁到 60 帧后动画仍然流畅，但渲染次数砍掉一半以上。
+    /// </summary>
+    public const int LowPerfFrameRate = 60;
+
     /// <summary>让动画跟随显示器刷新率，而不是封顶 60fps；系统关闭动画时直接零时长。</summary>
     public static T Smooth<T>(this T animation, int frameRate = FrameRate) where T : AnimationTimeline
     {
@@ -45,7 +52,8 @@ internal static class AnimationHelper
             return animation;
         }
 
-        Timeline.SetDesiredFrameRate(animation, frameRate);
+        var rate = PerformanceMode.Enabled ? Math.Min(frameRate, LowPerfFrameRate) : frameRate;
+        Timeline.SetDesiredFrameRate(animation, rate);
         return animation;
     }
 }

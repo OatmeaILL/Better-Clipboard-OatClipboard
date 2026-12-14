@@ -81,6 +81,14 @@ public sealed class AsyncThumbnail : Image
             var cts = new CancellationTokenSource();
             _load = cts;
 
+            // 低性能模式：滚动期间先不解码，等停下来再补。
+            // 快速拖动时新露出的卡片会一个接一个触发解码，这是拖动时 CPU 和磁盘的主要来源。
+            if (PerformanceMode.Enabled)
+            {
+                await ScrollActivity.WaitForIdleAsync(
+                    TimeSpan.FromMilliseconds(220), TimeSpan.FromSeconds(2), cts.Token);
+            }
+
             // 后台解码。await 之后不保证回到 UI 线程，所以结果统一用 Dispatcher 送回去。
             var image = await ThumbnailConverter.LoadAsync(path);
 
@@ -99,6 +107,10 @@ public sealed class AsyncThumbnail : Image
 
                 cts.Dispose();
             });
+        }
+        catch (OperationCanceledException)
+        {
+            // 控件被回收或路径换了：正常取消，不记日志。
         }
         catch (Exception ex)
         {

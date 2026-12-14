@@ -57,6 +57,11 @@ public partial class App : Application
         }
 
         _settings = AppSettings.Load();
+        PerformanceMode.Enabled = _settings.LowPerformanceMode;
+        if (PerformanceMode.Enabled)
+        {
+            Log.Info("低性能模式已开启");
+        }
         L10n.SetLanguage(_settings.Language);
         L10n.LanguageChanged += OnLanguageChanged;
         ThemeManager.Initialize(ThemeManager.Parse(_settings.Theme));
@@ -258,6 +263,15 @@ public partial class App : Application
         _settings.Save();
         Log.Info(enabled ? "已开启旧日期自动折叠" : "已关闭旧日期自动折叠");
         _window?.RefreshDayGrouping();
+    }
+
+    /// <summary>低性能模式：关闭平滑滚动与进出场动画，滚动期间不加载缩略图。</summary>
+    public void SetLowPerformanceMode(bool enabled)
+    {
+        _settings.LowPerformanceMode = enabled;
+        _settings.Save();
+        PerformanceMode.Enabled = enabled;
+        Log.Info(enabled ? "已开启低性能模式" : "已关闭低性能模式");
     }
 
     /// <summary>设置回收站保留天数并立即清理一次；0 表示不按时间清理。</summary>
