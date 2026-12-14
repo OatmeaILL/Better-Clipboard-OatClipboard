@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -26,6 +27,8 @@ public partial class ImageWindow : Window
     private static readonly SemaphoreSlim DecodeGate = new(2, 2);
 
     private readonly string _path;
+    private readonly string _title;
+    private readonly Func<string>? _titleProvider;
     private readonly DateTime _shownAt = DateTime.UtcNow;
 
     private BitmapSource? _source;
@@ -58,11 +61,13 @@ public partial class ImageWindow : Window
     /// owner 是打开预览的窗口。设成 Owner 后，预览始终压在它上方，
     /// 并随它一起关闭，不用再手动维护多层级窗口的置顶关系。
     /// </summary>
-    public ImageWindow(string path, string title, Window? owner = null)
+    public ImageWindow(string path, string title, Window? owner = null, Func<string>? titleProvider = null)
     {
         InitializeComponent();
 
         _path = path;
+        _title = title;
+        _titleProvider = titleProvider;
         TitleText.Text = title;
 
         if (owner is { IsVisible: true })
@@ -97,17 +102,22 @@ public partial class ImageWindow : Window
     private void ApplyLanguage()
     {
         Title = L10n.T("window.image");
+        // 剪贴板图片条目的标题带尺寸文案，切语言后通过 provider 重新求值；文件图片保持文件名。
+        TitleText.Text = _titleProvider?.Invoke() ?? _title;
         PinButton.ToolTip = L10n.T("text.pin");
         CloseButton.ToolTip = L10n.T("text.close");
         HintText.Text = L10n.T("image.hint");
         UpdateChrome();
     }
 
+    private bool IsWebp =>
+        string.Equals(Path.GetExtension(_path), ".webp", StringComparison.OrdinalIgnoreCase);
+
     private void UpdateChrome()
     {
         Message.Text = _state switch
         {
-            LoadState.Failed => L10n.T("image.loadFailed"),
+            LoadState.Failed => IsWebp ? L10n.T("image.loadFailedWebp") : L10n.T("image.loadFailed"),
             LoadState.Loading => L10n.T("image.loading"),
             _ => string.Empty
         };
@@ -277,6 +287,14 @@ public partial class ImageWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (PerformanceMode.Enabled || !AnimationHelper.AnimationsEnabled)
+        {
+            RootShift.X = 0;
+            Root.Opacity = 1;
+            TryFit();
+            return;
+        }
+
         RootShift.X = SlideInOffset;
         Root.Opacity = 0;
 
@@ -314,11 +332,15 @@ public partial class ImageWindow : Window
 
     private void UpdatePinVisual()
     {
-        var key = Topmost ? "AccentBrush" : "TextSecondaryBrush";
-        if (TryFindResource(key) is Brush brush)
+        if (Topmost)
         {
-            PinIcon.Stroke = brush;
-            PinIcon.Fill = Topmost ? brush : null;
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentBrush");
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentBrush");
+        }
+        else
+        {
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextSecondaryBrush");
+            PinIcon.Fill = null;
         }
     }
 
@@ -384,8 +406,12 @@ public partial class ImageWindow : Window
         e.Handled = true;
     }
 
-    /// <summary>窗口拉伸后重新夹一次平移量，避免缩小窗口时图片留在视口外。</summary>
-    private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e) => ClampPan();
+    /// <summary>窗口拉伸后重新夹一次平移量；如果首次适配因为视口还没布局而推迟，这里补上。</summary>
+    private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        TryFit();
+        ClampPan();
+    }
 
     private void Viewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {        if (_source is null)

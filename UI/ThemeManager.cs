@@ -128,7 +128,10 @@ internal static class ThemeManager
         SetColor(resources, "TextTertiaryBrush", SystemColors.GrayTextColor);
         SetColor(resources, "AccentBrush", SystemColors.HighlightColor);
         SetColor(resources, "AccentSoftBrush", SystemColors.HighlightColor, 0x30);
+        SetColor(resources, "SearchHighlightBrush", SystemColors.HighlightColor);
+        SetColor(resources, "SearchHighlightForegroundBrush", SystemColors.HighlightTextColor);
         SetColor(resources, "DangerBrush", SystemColors.HotTrackColor);
+        SetColor(resources, "OnDangerBrush", SystemColors.HighlightTextColor);
         SetColor(resources, "ScrollThumbBrush", SystemColors.ControlDarkColor);
         SetColor(resources, "ScrollThumbHoverBrush", SystemColors.ControlDarkDarkColor);
         SetColor(resources, "OverlayBrush", Colors.Black, 0x80);
@@ -156,10 +159,13 @@ internal static class ThemeManager
             Set(resources, "DividerBrush", 0xFF, 0xFF, 0xFF, 0x1F);
             Set(resources, "TextPrimaryBrush", 0xFF, 0xFF, 0xFF);
             Set(resources, "TextSecondaryBrush", 0xB4, 0xB4, 0xB4);
-            Set(resources, "TextTertiaryBrush", 0x8A, 0x8A, 0x8A);
+            Set(resources, "TextTertiaryBrush", 0xA0, 0xA0, 0xA0);
             Set(resources, "AccentBrush", 0x60, 0xCD, 0xFF);
             Set(resources, "AccentSoftBrush", 0x60, 0xCD, 0xFF, 0x22);
+            Set(resources, "SearchHighlightBrush", 0x60, 0xCD, 0xFF, 0x59);
+            Set(resources, "SearchHighlightForegroundBrush", 0xFF, 0xFF, 0xFF);
             Set(resources, "DangerBrush", 0xFF, 0x99, 0xA4);
+            Set(resources, "OnDangerBrush", 0x15, 0x15, 0x15);
             Set(resources, "ScrollThumbBrush", 0x5A, 0x5A, 0x5A);
             Set(resources, "ScrollThumbHoverBrush", 0x7A, 0x7A, 0x7A);
             Set(resources, "OverlayBrush", 0x00, 0x00, 0x00, 0x99);
@@ -184,7 +190,10 @@ internal static class ThemeManager
             Set(resources, "TextTertiaryBrush", 0x8A, 0x8A, 0x8A);
             Set(resources, "AccentBrush", 0x00, 0x67, 0xC0);
             Set(resources, "AccentSoftBrush", 0x00, 0x67, 0xC0, 0x1A);
+            Set(resources, "SearchHighlightBrush", 0x00, 0x67, 0xC0, 0x33);
+            Set(resources, "SearchHighlightForegroundBrush", 0x1A, 0x1A, 0x1A);
             Set(resources, "DangerBrush", 0xC4, 0x2B, 0x1C);
+            Set(resources, "OnDangerBrush", 0xFF, 0xFF, 0xFF);
             Set(resources, "ScrollThumbBrush", 0xC8, 0xC8, 0xC8);
             Set(resources, "ScrollThumbHoverBrush", 0xA6, 0xA6, 0xA6);
             Set(resources, "OverlayBrush", 0x00, 0x00, 0x00, 0x66);

@@ -109,6 +109,7 @@ public partial class GalleryWindow : Window
 
         var loaded = _shown;
         ApplyLanguage();
+        TitleText.Text = _entry.Title;
 
         Host.Children.Clear();
         _tiles.Clear();
@@ -136,6 +137,13 @@ public partial class GalleryWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _shownAt = DateTime.UtcNow;
+
+        if (PerformanceMode.Enabled || !AnimationHelper.AnimationsEnabled)
+        {
+            RootShift.X = 0;
+            Root.Opacity = 1;
+            return;
+        }
 
         RootShift.X = SlideInOffset;
         Root.Opacity = 0;
@@ -202,13 +210,13 @@ public partial class GalleryWindow : Window
             Height = TileHeight,
             Margin = new Thickness(0, 0, 8, 8),
             CornerRadius = new CornerRadius(8),
-            Background = (Brush)FindResource("ThumbBgBrush"),
             BorderBrush = Brushes.Transparent,
             BorderThickness = new Thickness(1),
             ToolTip = path,
             Tag = path,
             Cursor = Cursors.Hand
         };
+        card.SetResourceReference(Border.BackgroundProperty, "ThumbBgBrush");
 
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(92) });
@@ -229,9 +237,9 @@ public partial class GalleryWindow : Window
             FontSize = 10,
             Margin = new Thickness(6, 2, 6, 4),
             TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)FindResource(exists ? "TextSecondaryBrush" : "DangerBrush")
+            VerticalAlignment = VerticalAlignment.Center
         };
+        name.SetResourceReference(TextBlock.ForegroundProperty, exists ? "TextSecondaryBrush" : "DangerBrush");
         Grid.SetRow(name, 1);
         grid.Children.Add(name);
 
@@ -335,11 +343,11 @@ public partial class GalleryWindow : Window
             Height = TileHeight,
             Margin = new Thickness(0, 0, 8, 8),
             CornerRadius = new CornerRadius(8),
-            Background = (Brush)FindResource("ThumbBgBrush"),
             Cursor = Cursors.Hand,
             Tag = MoreTileTag,
             ToolTip = L10n.F("gallery.moreTip", remaining)
         };
+        card.SetResourceReference(Border.BackgroundProperty, "ThumbBgBrush");
 
         var stack = new StackPanel
         {
@@ -347,22 +355,24 @@ public partial class GalleryWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center
         };
 
-        stack.Children.Add(new TextBlock
+        var dots = new TextBlock
         {
             Text = "…",
             FontSize = 22,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Foreground = (Brush)FindResource("TextSecondaryBrush")
-        });
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        dots.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        stack.Children.Add(dots);
 
-        stack.Children.Add(new TextBlock
+        var remainingText = new TextBlock
         {
             Text = L10n.F("gallery.remaining", remaining),
             FontSize = 10,
             Margin = new Thickness(0, 4, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Foreground = (Brush)FindResource("TextTertiaryBrush")
-        });
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        remainingText.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
+        stack.Children.Add(remainingText);
 
         card.Child = stack;
         card.MouseLeftButtonUp += (_, _) => LoadNextBatch();
@@ -401,7 +411,7 @@ public partial class GalleryWindow : Window
         }
         catch (Exception ex)
         {
-            Log.Warn($"预览解码失败：{path} | {ex.Message}");
+            Log.Warn($"预览解码失败：{ex.Message}");
         }
 
         _ = dispatcher.BeginInvoke(new Action(() =>
@@ -462,10 +472,16 @@ public partial class GalleryWindow : Window
 
     private void RefreshSelectionVisuals()
     {
-        var accent = (Brush)FindResource("AccentBrush");
         foreach (var (path, card) in _tiles)
         {
-            card.BorderBrush = _selected.Contains(path) ? accent : Brushes.Transparent;
+            if (_selected.Contains(path))
+            {
+                card.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            }
+            else
+            {
+                card.BorderBrush = Brushes.Transparent;
+            }
         }
 
         UpdateStatus();
@@ -714,16 +730,15 @@ public partial class GalleryWindow : Window
         }
 
         var target = _targetWindow;
-        var label = paths.Count == 1
-            ? Path.GetFileName(paths[0])
-            : L10n.NF(paths.Count, "gallery.pasteMany.one", "gallery.pasteMany", paths.Count);
+        // 日志只记脱敏标识，不写文件名 / 路径。
+        var logTag = _entry.LogTag;
 
         // 先收窗口再粘贴，和主面板单击一致：焦点越早交还，Ctrl+V 越容易落到目标窗口。
         Close();
 
         if (InputSender.IsUsableTarget(target))
         {
-            Task.Run(() => InputSender.PasteInto(target, label));
+            Task.Run(() => InputSender.PasteInto(target, logTag));
         }
     }
 
@@ -738,7 +753,7 @@ public partial class GalleryWindow : Window
         try
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            Log.Info($"已用系统默认方式打开：{path}");
+            Log.Info("已用系统默认方式打开");
         }
         catch (Exception ex)
         {
@@ -828,11 +843,15 @@ public partial class GalleryWindow : Window
 
     private void UpdatePinVisual()
     {
-        var key = Topmost ? "AccentBrush" : "TextSecondaryBrush";
-        if (TryFindResource(key) is Brush brush)
+        if (Topmost)
         {
-            PinIcon.Stroke = brush;
-            PinIcon.Fill = Topmost ? brush : null;
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentBrush");
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentBrush");
+        }
+        else
+        {
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextSecondaryBrush");
+            PinIcon.Fill = null;
         }
     }
 

@@ -107,26 +107,9 @@
                                               Margin="0,-2,0,0" Opacity="0.6" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <!-- 选中态用动画过渡，避免图标亮度瞬间跳变 -->
+                            <!-- 选中态直接切到全亮：不再用 XAML Storyboard，低性能模式 / 减少动画下无需额外处理 -->
                             <Trigger Property="IsChecked" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Icon"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="1" Duration="0:0:0.18" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Icon"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="0.6" Duration="0:0:0.18" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="Icon" Property="Opacity" Value="1" />
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="HoverBg" Property="Background" Value="{DynamicResource HoverBrush}" />
@@ -218,18 +201,7 @@
             </Setter>
         </Style>
 
-        <Style TargetType="{x:Type Separator}">
-            <Setter Property="Margin" Value="8,4" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Separator">
-                        <Border Height="1" Background="{DynamicResource DividerBrush}" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- 菜单样式已移到 App.xaml：设置窗、展开文件窗也要用同一套。 -->
+        <!-- 菜单与分隔线样式已移到 App.xaml：设置窗、展开文件窗也要用同一套。 -->
 
         <Style x:Key="DialogButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="28" />
@@ -382,11 +354,15 @@
                 </Grid>
 
                 <StackPanel Grid.Column="1" Margin="10,0,4,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
-                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding DisplaySubtitle}" FontSize="11" Margin="0,2,0,0"
+                    <TextBlock FontSize="12.5" FontWeight="SemiBold"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                               ui:SearchHighlight.Text="{Binding Title}"
+                               ui:SearchHighlight.Query="{Binding SearchQuery, RelativeSource={RelativeSource AncestorType=Window}}" />
+                    <TextBlock FontSize="11" Margin="0,2,0,0"
                                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="15" MaxHeight="30"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               ui:SearchHighlight.Text="{Binding DisplaySubtitle}"
+                               ui:SearchHighlight.Query="{Binding SearchQuery, RelativeSource={RelativeSource AncestorType=Window}}" />
                     <TextBlock FontSize="9.5" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource TextTertiaryBrush}">
                         <Run Text="{Binding KindText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding CreatedUtc, Mode=OneWay, Converter={StaticResource RelativeTimeConverter}}" /><Run Text=" · " /><Run Text="{Binding SizeText, Mode=OneWay}" /><Run Text="{Binding ReferenceLabel, Mode=OneWay}" Foreground="{DynamicResource AccentBrush}" /><Run Text=" " /><Run Text="{Binding FileStateText, Mode=OneWay}" Foreground="{DynamicResource DangerBrush}" />
@@ -467,11 +443,15 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Margin="10,0,4,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
-                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding DisplaySubtitle}" FontSize="11" Margin="0,2,0,0"
+                    <TextBlock FontSize="12.5" FontWeight="SemiBold"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                               ui:SearchHighlight.Text="{Binding Title}"
+                               ui:SearchHighlight.Query="{Binding SearchQuery, RelativeSource={RelativeSource AncestorType=Window}}" />
+                    <TextBlock FontSize="11" Margin="0,2,0,0"
                                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="15" MaxHeight="30"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               ui:SearchHighlight.Text="{Binding DisplaySubtitle}"
+                               ui:SearchHighlight.Query="{Binding SearchQuery, RelativeSource={RelativeSource AncestorType=Window}}" />
                     <TextBlock FontSize="9.5" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource TextTertiaryBrush}">
                         <Run Text="{Binding KindText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding CreatedUtc, Mode=OneWay, Converter={StaticResource RelativeTimeConverter}}" /><Run Text=" · " /><Run Text="{Binding SizeText, Mode=OneWay}" />
@@ -519,7 +499,8 @@
         <DataTemplate x:Key="DayHeaderTemplate">
             <Border CornerRadius="6" Cursor="Hand"
                     PreviewMouseLeftButtonDown="DayHeader_PreviewMouseLeftButtonDown"
-                    MouseLeftButtonUp="DayHeader_MouseLeftButtonUp">
+                    MouseLeftButtonUp="DayHeader_MouseLeftButtonUp"
+                    MouseRightButtonUp="DayHeader_MouseRightButtonUp">
                 <Border.Style>
                     <Style TargetType="Border">
                         <!-- 非第一组用一条浅色分组条把相邻两天隔开；首组与列表顶部自然衔接。 -->
@@ -630,6 +611,7 @@
 
                             <TextBox x:Name="SearchBox" FontSize="12" VerticalContentAlignment="Center"
                                      Background="Transparent" BorderThickness="0" Padding="0"
+                                     Foreground="{DynamicResource TextPrimaryBrush}"
                                      CaretBrush="{DynamicResource TextPrimaryBrush}"
                                      TextChanged="SearchBox_TextChanged" />
                         </Grid>
@@ -838,6 +820,7 @@
             <!-- 历史列表 -->
             <Grid Grid.Row="2">
                 <ListBox x:Name="EntryList" Margin="12,2,8,0" Background="Transparent" BorderThickness="0"
+                         SelectionMode="Extended"
                          ItemTemplateSelector="{StaticResource EntryTemplateSelector}"
                          ItemContainerStyleSelector="{StaticResource EntryContainerStyleSelector}"
                          VirtualizingStackPanel.IsVirtualizing="True"
@@ -863,9 +846,27 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="StatusText" Grid.Column="0" Margin="0,0,10,0" FontSize="10.5"
-                               VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                    <Grid Grid.Column="0" Margin="0,0,10,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="StatusText" Grid.Column="0" FontSize="10.5"
+                                   VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextTertiaryBrush}" />
+                        <Button x:Name="UndoButton" Grid.Column="1" Visibility="Collapsed" Click="UndoButton_Click"
+                                Content="撤销" FontSize="10.5" Margin="8,0,0,0" VerticalAlignment="Center"
+                                Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="2,1"
+                                Foreground="{DynamicResource AccentBrush}">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter />
+                                    </Border>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Grid>
                     <TextBlock x:Name="CountText" Grid.Column="1" FontSize="10.5"
                                VerticalAlignment="Center" Foreground="{DynamicResource TextTertiaryBrush}" />
                 </Grid>
@@ -890,7 +891,38 @@
                             <Button x:Name="ConfirmOk" Content="清空" Click="ConfirmClear_Click"
                                     Style="{StaticResource DialogButtonStyle}"
                                     Background="{DynamicResource DangerBrush}" BorderBrush="{DynamicResource DangerBrush}"
-                                    Foreground="#FFFFFF" />
+                                    Foreground="{DynamicResource OnDangerBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Border>
+
+            <!-- 备注编辑层：给条目起别名 / 备注，非空时作为显示标题 -->
+            <Border x:Name="NoteOverlay" Grid.Row="0" Grid.RowSpan="4" Visibility="Collapsed"
+                    Background="{DynamicResource OverlayBrush}" CornerRadius="12">
+                <Border Width="268" CornerRadius="10" Padding="16" VerticalAlignment="Center"
+                        Background="{DynamicResource MenuBgBrush}"
+                        BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock x:Name="NoteTitle" Text="设置备注" FontSize="13" FontWeight="SemiBold" />
+                        <TextBlock x:Name="NoteHint" Text="备注会作为这条记录的显示标题，留空则清除备注。" FontSize="10.5"
+                                   Margin="0,6,0,10" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <Border Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource DividerBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="8,4">
+                            <TextBox x:Name="NoteInput" BorderThickness="0" Background="Transparent" FontSize="12"
+                                     Foreground="{DynamicResource TextPrimaryBrush}"
+                                     CaretBrush="{DynamicResource TextPrimaryBrush}" />
+                        </Border>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                            <Button x:Name="NoteCancel" Content="取消" Margin="0,0,8,0" Click="NoteCancel_Click"
+                                    Style="{StaticResource DialogButtonStyle}"
+                                    Background="Transparent" BorderBrush="{DynamicResource DividerBrush}"
+                                    Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <Button x:Name="NoteOk" Content="确定" Click="NoteOk_Click"
+                                    Style="{StaticResource DialogButtonStyle}"
+                                    Background="{DynamicResource AccentBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                                    Foreground="{DynamicResource OnAccentBrush}" />
                         </StackPanel>
                     </StackPanel>
                 </Border>

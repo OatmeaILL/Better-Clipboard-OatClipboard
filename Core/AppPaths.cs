@@ -26,6 +26,12 @@ internal static class AppPaths
     /// <summary>图片缩略图缓存，文件名与原图一致。</summary>
     public static string ThumbsDir { get; } = Path.Combine(DataDir, "thumbs");
 
+    /// <summary>拖放位图时导出的临时 PNG，放程序目录，不写系统临时目录（C 盘）。</summary>
+    public static string DragDir { get; } = Path.Combine(DataDir, "drag");
+
+    /// <summary>历史索引的每日自动备份。</summary>
+    public static string BackupDir { get; } = Path.Combine(DataDir, "backups");
+
     public static void EnsureDirectories()
     {
         Directory.CreateDirectory(DataDir);

@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using Microsoft.Win32;
 using OatClipboard.Core;
 
 namespace OatClipboard.UI;
@@ -47,6 +48,8 @@ public partial class SettingsWindow : Window
         RetentionBox.Text = app.Settings.RetentionDays.ToString();
         TrashRetentionBox.Text = app.Settings.TrashRetentionDays.ToString();
         ClearOnStartupSwitch.IsChecked = app.Settings.ClearOnStartup;
+        SearchTitleOnlySwitch.IsChecked = app.Settings.SearchTitleOnly;
+        ExcludedBox.Text = string.Join(", ", app.Settings.ExcludedProcesses);
         _loading = false;
 
         GeneralNav.IsChecked = true;
@@ -72,6 +75,13 @@ public partial class SettingsWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _shownAt = DateTime.UtcNow;
+
+        if (PerformanceMode.Enabled || !AnimationHelper.AnimationsEnabled)
+        {
+            RootShift.X = 0;
+            Opacity = 1;
+            return;
+        }
 
         // 淡入必须走窗口整体不透明度：底色和系统阴影是画在窗口上的，
         // 只让内容淡入会先弹出一个空窗口、再装进内容，看着很割裂。
@@ -181,8 +191,15 @@ public partial class SettingsWindow : Window
         AutoCollapseTitle.Text = L10n.T("set.autoCollapse");
         AutoCollapseHint.Text = L10n.T("set.autoCollapseHint");
 
+        SearchTitleOnlyTitle.Text = L10n.T("set.searchTitleOnly");
+        SearchTitleOnlyHint.Text = L10n.T("set.searchTitleOnlyHint");
+
         LowPerfTitle.Text = L10n.T("set.lowPerf");
         LowPerfHint.Text = L10n.T("set.lowPerfHint");
+
+        ExcludedTitle.Text = L10n.T("set.excluded");
+        ExcludedHint.Text = L10n.T("set.excludedHint");
+        ExcludedBox.ToolTip = L10n.T("set.excludedTip");
 
         CleanupTitle.Text = L10n.T("set.cleanup");
         CleanupHint.Text = L10n.T("set.cleanupHint");
@@ -197,6 +214,17 @@ public partial class SettingsWindow : Window
 
         ClearOnStartupTitle.Text = L10n.T("set.clearOnStartup");
         ClearOnStartupHint.Text = L10n.T("set.clearOnStartupHint");
+
+        TransferTitle.Text = L10n.T("set.transfer");
+        TransferHint.Text = L10n.T("set.transferHint");
+        ExportButton.Content = L10n.T("set.export");
+        ImportButton.Content = L10n.T("set.import");
+
+        if (TransferStatus.Visibility == Visibility.Visible)
+        {
+            TransferStatus.Text = string.Empty;
+            TransferStatus.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void SelectLanguage(string language)
@@ -337,6 +365,142 @@ public partial class SettingsWindow : Window
         }
 
         _app.SetAutoCollapseDays(AutoCollapseSwitch.IsChecked == true);
+    }
+
+    private void SearchTitleOnly_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        _app.SetSearchTitleOnly(SearchTitleOnlySwitch.IsChecked == true);
+    }
+
+    /// <summary>排除的应用：逗号 / 分号 / 换行分隔，失焦或回车时保存并回填规范化后的文本。</summary>
+    private void Excluded_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+
+        ApplyExcludedProcesses();
+        Keyboard.ClearFocus();
+        e.Handled = true;
+    }
+
+    private void Excluded_LostFocus(object sender, RoutedEventArgs e) => ApplyExcludedProcesses();
+
+    private void ApplyExcludedProcesses()
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        var names = ExcludedBox.Text.Split(
+                new[] { ',', '，', ';', '；', '\r', '\n' },
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(AppSettings.NormalizeProcessName)
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(100)
+            .ToList();
+
+        // 失焦 / 关窗也会触发这里，内容没变就不要重复落盘写日志。
+        if (!names.SequenceEqual(_app.Settings.ExcludedProcesses, StringComparer.OrdinalIgnoreCase))
+        {
+            _app.SetExcludedProcesses(names);
+        }
+
+        ExcludedBox.Text = string.Join(", ", _app.Settings.ExcludedProcesses);
+    }
+
+    private void ShowTransferStatus(string message)
+    {
+        TransferStatus.Text = message;
+        TransferStatus.Visibility = Visibility.Visible;
+    }
+
+    private async void Export_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = L10n.T("set.export"),
+            Filter = L10n.T("dialog.zipFilter"),
+            DefaultExt = ".zip",
+            AddExtension = true,
+            OverwritePrompt = true,
+            FileName = $"OatClipboard-history-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
+        };
+
+        _suppressAutoHide = true;
+        bool? result;
+        try
+        {
+            result = dialog.ShowDialog(this);
+        }
+        finally
+        {
+            _suppressAutoHide = false;
+        }
+
+        if (result != true)
+        {
+            return;
+        }
+
+        ShowTransferStatus(L10n.T("set.transferWorking"));
+        var (ok, message) = await _app.ExportHistoryAsync(dialog.FileName);
+        if (_closing)
+        {
+            return;
+        }
+
+        ShowTransferStatus(message);
+    }
+
+    private async void Import_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = L10n.T("set.import"),
+            Filter = L10n.T("dialog.zipFilter"),
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        _suppressAutoHide = true;
+        bool? result;
+        try
+        {
+            result = dialog.ShowDialog(this);
+        }
+        finally
+        {
+            _suppressAutoHide = false;
+        }
+
+        if (result != true)
+        {
+            return;
+        }
+
+        ShowTransferStatus(L10n.T("set.transferWorking"));
+        var (ok, added, skipped) = await _app.ImportHistoryAsync(dialog.FileName);
+        if (_closing)
+        {
+            return;
+        }
+
+        if (!ok)
+        {
+            ShowTransferStatus(L10n.T("toast.importFailed"));
+            return;
+        }
+
+        ShowTransferStatus(L10n.F("toast.imported", added, skipped));
     }
 
     private void LowPerf_Toggled(object sender, RoutedEventArgs e)

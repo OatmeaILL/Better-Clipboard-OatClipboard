@@ -15,14 +15,19 @@ Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进�
 ## 功能
 
 - 文本、富文本（RTF / HTML）、剪贴板图片、图片文件、文件和文件夹
-- 置顶、搜索、按类型筛选，回收站可恢复
-- 记录按日期分组，点标题可折叠；右上角月历能跳到有记录的日期
+- 置顶、搜索（命中高亮，可只搜标题与文件名）、按类型筛选，回收站可恢复
+- 记录按日期分组，点标题可折叠；日期标题右键可一键全部折叠 / 只展开今天 / 展开最近 7 天 / 全部展开；右上角月历能跳到有记录的日期
 - 点条目写回剪贴板，并自动粘贴回原来的窗口
 - 也可以把条目直接拖进别的程序
+- 多选批量操作：`Ctrl` / `Shift` 多选后右键批量置顶、取消置顶、移入回收站，回收站里批量恢复或彻底删除
+- 给条目起备注（备注作为显示标题并参与搜索）
+- 暂停记录（托盘菜单勾选）、按来源进程排除（设置 → 常规）
+- 导入 / 导出历史 zip 包（设置 → 存储），索引每天自动备份并保留最近 5 份
+- 文本预览窗口可复制全文或另存为 `.txt`
 - 接管 Win+V（会重启一次资源管理器）
 - 浅色、深色、跟随系统
 - 中英文界面，在设置里随时切换
-- 长文本独立窗口预览，`Ctrl` + 滚轮调字号
+- 长文本独立窗口预览，`Ctrl` + 滚轮调字号；可一键复制全文或另存为 `.txt`
 - 低性能模式：关闭滚动与过渡动画、动画锁 60 帧，滚动时暂停加载缩略图
 
 ### 按日期分组，月历直达
@@ -77,13 +82,13 @@ Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进�
 | `OatClipboard-0.4.0-win-x64.zip` | 241 KB | 是 |
 | `OatClipboard-0.4.0-win-x64-portable.exe` | 66 MB | 否 |
 
-两个包功能相同，67 MB 那个把运行库一起打包了。
+两个包功能相同，66 MB 那个包把运行库一起打包了。
 
 解压到有写权限的目录。历史存在 exe 旁边的 `data\`，放 `C:\Program Files` 会在启动时提示。
 
 ### 先装运行库
 
-用 152 KB 那个包的话，电脑上要有 .NET 10 运行库：
+用 241 KB 那个包的话，电脑上要有 .NET 10 运行库：
 
 ```powershell
 winget install Microsoft.DotNet.DesktopRuntime.10
@@ -102,10 +107,10 @@ dotnet build -c Release
 ### 发布
 
 ```powershell
-# 框架依赖，152 KB
+# 框架依赖，约 200 KB
 dotnet publish -c Release -r win-x64 --self-contained false
 
-# 自包含单文件，67 MB
+# 自包含单文件，约 66 MB
 dotnet publish -c Release -r win-x64 --self-contained `
   -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
   -p:IncludeNativeLibrariesForSelfExtract=true
@@ -123,6 +128,8 @@ ARM 设备把 `win-x64` 换成 `win-arm64`。
 | `data\settings.json` | 设置 |
 | `data\blobs\` | 剪贴板图片原图 PNG，删掉无法恢复 |
 | `data\thumbs\` | 缩略图 |
+| `data\backups\` | 索引每日自动备份，保留最近 5 份 |
+| `data\drag\` | 拖放图片时导出的临时 PNG，一天后自动清理 |
 | `data\log.txt` | 日志，超过 2 MB 轮转 |
 
 文件和文件夹记录的是路径，不复制内容。OatClipboard 不会动你的文件。

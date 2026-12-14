@@ -20,14 +20,15 @@ internal static class ImageBlobs
 
         try
         {
-            var blobPath = SafeFile.ResolveOwned(AppPaths.BlobsDir, id + ".png");
-            File.WriteAllBytes(blobPath, pngBytes);
-
+            // 先校验 PNG 头再落盘：原来先写文件再读尺寸，读不到时会留下无主 blob。
             if (!TryReadPngSize(pngBytes, out width, out height))
             {
                 Log.Warn("无法从 PNG 头读取尺寸");
                 return false;
             }
+
+            var blobPath = SafeFile.ResolveOwned(AppPaths.BlobsDir, id + ".png");
+            File.WriteAllBytes(blobPath, pngBytes);
 
             try
             {

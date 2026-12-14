@@ -46,6 +46,16 @@ public sealed class AppSettings
     /// </summary>
     public Dictionary<string, bool> DayStates { get; set; } = new();
 
+    /// <summary>
+    /// 不记录剪贴板的来源应用进程名（不含 .exe，大小写不敏感）。
+    /// </summary>
+    public List<string> ExcludedProcesses { get; set; } = new();
+
+    /// <summary>
+    /// 搜索时只匹配标题 / 副标题 / 文件名，不扫描正文，适合历史里长文本很多时使用。
+    /// </summary>
+    public bool SearchTitleOnly { get; set; }
+
     /// <summary>保留天数，0 表示不按时间清理。超期条目会移入回收站。</summary>
     public int RetentionDays { get; set; }
 
@@ -125,8 +135,17 @@ public sealed class AppSettings
         RetentionDays = Math.Clamp(RetentionDays, 0, 3650);
         TrashRetentionDays = Math.Clamp(TrashRetentionDays, 0, 3650);
 
-        // 手改过的配置文件可能把 DayStates 写成 null，后续访问会直接抛空引用。
+        // 手改过的配置文件可能把 DayStates / ExcludedProcesses 写成 null，后续访问会直接抛空引用。
         DayStates ??= new();
+        ExcludedProcesses ??= new();
+
+        // 进程名去空、去重、去掉 .exe 后缀，最多保留 100 个，避免配置无限膨胀。
+        ExcludedProcesses = ExcludedProcesses
+            .Select(name => NormalizeProcessName(name))
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(100)
+            .ToList();
 
         // 配置可能被手改过，折叠状态最多留 90 条，避免无限增长。
         if (DayStates.Count > 90)
@@ -136,6 +155,23 @@ public sealed class AppSettings
                 .Take(90)
                 .ToDictionary(pair => pair.Key, pair => pair.Value);
         }
+    }
+
+    /// <summary>进程名规范化：去空白、去 .exe 后缀。CaptureService 与设置窗口共用。</summary>
+    public static string NormalizeProcessName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = name.Trim();
+        if (trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^4];
+        }
+
+        return trimmed;
     }
 }
 

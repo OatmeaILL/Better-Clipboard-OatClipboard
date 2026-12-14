@@ -28,6 +28,7 @@ public partial class App : Application
     private Drawing.Icon? _trayIconImage;
     private Forms.ContextMenuStrip? _trayMenu;
     private HotkeyPreset _hotkey = HotkeyPreset.AltV;
+    private bool _clipboardPaused;
 
     /// <summary>打开面板前的前台窗口，用于把粘贴送回原程序。</summary>
     private IntPtr _targetWindow;
@@ -80,6 +81,7 @@ public partial class App : Application
         _store.ExpireTrash(_settings.TrashRetentionDays);
 
         _capture = new CaptureService(_store);
+        _capture.SetExcludedProcesses(_settings.ExcludedProcesses);
         _capture.BackfillFilePreviews();
 
         // 面板没打开时没有任何窗口在管内存：只要后台有新的复制（尤其是大图），
@@ -124,7 +126,8 @@ public partial class App : Application
     {
         try
         {
-            var directory = Path.Combine(Path.GetTempPath(), "OatClipboard");
+            // 拖放导出的临时 PNG 现在放在程序目录 data\drag 下，清理一天前的旧文件。
+            var directory = AppPaths.DragDir;
             if (!Directory.Exists(directory))
             {
                 return;
@@ -141,7 +144,7 @@ public partial class App : Application
         }
         catch
         {
-            // 临时目录清理失败不影响启动。
+            // 临时缓存清理失败不影响启动。
         }
     }
 
@@ -213,6 +216,84 @@ public partial class App : Application
 
     /// <summary>设置窗口直接读写这份配置。</summary>
     public AppSettings Settings => _settings;
+
+    /// <summary>历史数据源，设置窗口的导出 / 导入需要先 Flush 或合并。</summary>
+    public HistoryStore Store => _store;
+
+    public bool IsClipboardPaused => _clipboardPaused;
+
+    /// <summary>暂停 / 恢复剪贴板记录（仅本次运行有效，不写配置）。</summary>
+    public void SetClipboardPaused(bool paused)
+    {
+        _clipboardPaused = paused;
+        if (_capture is not null)
+        {
+            _capture.Paused = paused;
+        }
+
+        Log.Info(paused ? "已暂停记录剪贴板" : "已恢复记录剪贴板");
+    }
+
+    /// <summary>保存“排除的应用”进程名列表并即时生效。</summary>
+    public void SetExcludedProcesses(IEnumerable<string> names)
+    {
+        _settings.ExcludedProcesses = names
+            .Select(AppSettings.NormalizeProcessName)
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(100)
+            .ToList();
+        _settings.Save();
+        _capture?.SetExcludedProcesses(_settings.ExcludedProcesses);
+        Log.Info($"排除的应用数设为 {_settings.ExcludedProcesses.Count}");
+    }
+
+    /// <summary>搜索时是否只匹配标题与文件名。</summary>
+    public void SetSearchTitleOnly(bool enabled)
+    {
+        _settings.SearchTitleOnly = enabled;
+        _settings.Save();
+        Log.Info(enabled ? "已开启仅搜索标题与文件名" : "已关闭仅搜索标题与文件名");
+        _window?.RefreshSearch();
+    }
+
+    /// <summary>导出历史到 zip（先在界面线程落盘索引，再后台打包）。</summary>
+    public async Task<(bool Ok, string Message)> ExportHistoryAsync(string path)
+    {
+        try
+        {
+            _store.FlushSync();
+            var snapshot = _store.SnapshotEntries();
+            var ok = await Task.Run(() => _store.ExportArchive(path, snapshot));
+            return (ok, ok ? L10n.T("toast.exported") : L10n.T("toast.exportFailed"));
+        }
+        catch (Exception ex)
+        {
+            Log.Error("导出历史失败", ex);
+            return (false, L10n.T("toast.exportFailed"));
+        }
+    }
+
+    /// <summary>从 zip 导入历史并合并到当前历史（后台解包，界面线程合并）。</summary>
+    public async Task<(bool Ok, int Added, int Skipped)> ImportHistoryAsync(string path)
+    {
+        try
+        {
+            var list = await Task.Run(() => _store.ReadArchive(path));
+            if (list is null)
+            {
+                return (false, 0, 0);
+            }
+
+            var added = _store.MergeImported(list, out var skipped);
+            return (true, added, skipped);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("导入历史失败", ex);
+            return (false, 0, 0);
+        }
+    }
 
     /// <summary>当前真正注册成功的快捷键。</summary>
     public HotkeyPreset CurrentHotkey => _hotkey;
@@ -348,6 +429,13 @@ public partial class App : Application
         }
 
         // 常见原因：资源管理器还没释放 Win+V（注册表开关未生效或未重启资源管理器）。
+        // 如果注册表里已经被上次运行禁用了，顺手恢复，避免程序没接管却让系统 Win+V 一直失效。
+        if (ExplorerHotkeys.IsWinVDisabled())
+        {
+            ExplorerHotkeys.SetWinVDisabled(false);
+            Log.Warn("启动接管 Win+V 失败，已恢复资源管理器的 Win+V 注册表开关");
+        }
+
         _settings.OverrideWinV = false;
         _settings.Save();
         _trayIcon?.ShowBalloonTip(
@@ -599,6 +687,16 @@ public partial class App : Application
         var openItem = new Forms.ToolStripMenuItem(L10n.T("tray.open"));
         openItem.Click += (_, _) => ShowPopup();
 
+        var pauseItem = new Forms.ToolStripMenuItem(L10n.T("tray.pause"))
+        {
+            Checked = _clipboardPaused
+        };
+        pauseItem.Click += (_, _) =>
+        {
+            SetClipboardPaused(!_clipboardPaused);
+            pauseItem.Checked = _clipboardPaused;
+        };
+
         // 快捷键、主题、开机启动、接管 Win+V 全部搬进设置窗口，托盘只留入口。
         var settingsItem = new Forms.ToolStripMenuItem(L10n.T("tray.settings"));
         settingsItem.Click += (_, _) => Dispatcher.BeginInvoke(() => ShowSettings());
@@ -632,6 +730,7 @@ public partial class App : Application
         _trayMenu.Items.AddRange(new Forms.ToolStripItem[]
         {
             openItem,
+            pauseItem,
             settingsItem,
             new Forms.ToolStripSeparator(),
             clearItem,

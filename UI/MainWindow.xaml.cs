@@ -109,6 +109,15 @@ public partial class MainWindow : Window
     /// <summary>已打开的子窗口，键是"类型:条目 id"，用于避免同一预览重复弹窗。</summary>
     private readonly Dictionary<string, Window> _childWindows = new();
 
+    /// <summary>图片条目写回剪贴板时正在后台解码，避免连点重复触发。</summary>
+    private bool _writeBackPending;
+
+    /// <summary>缩略图预取是否已有一批在跑（同一时间只允许一批，避免快速滚动时任务堆积）。</summary>
+    private int _prewarmRunning;
+
+    /// <summary>备注编辑层当前针对的条目。</summary>
+    private ClipboardEntry? _noteTarget;
+
     private string _kindFilter = "all";
     private string _searchText = string.Empty;
 
@@ -179,6 +188,16 @@ public partial class MainWindow : Window
         set => SetValue(MoreTooltipProperty, value);
     }
 
+    /// <summary>当前搜索词，供卡片模板高亮命中片段（空串表示不搜索）。</summary>
+    public static readonly DependencyProperty SearchQueryProperty =
+        DependencyProperty.Register(nameof(SearchQuery), typeof(string), typeof(MainWindow), new PropertyMetadata(string.Empty));
+
+    public string SearchQuery
+    {
+        get => (string)GetValue(SearchQueryProperty);
+        private set => SetValue(SearchQueryProperty, value);
+    }
+
     public MainWindow(HistoryStore store)
     {
         InitializeComponent();
@@ -217,6 +236,7 @@ public partial class MainWindow : Window
         _toastTimer.Tick += (_, _) =>
         {
             _toastTimer.Stop();
+            UndoButton.Visibility = Visibility.Collapsed;
             StatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
             UpdateStatus();
         };
@@ -316,6 +336,11 @@ public partial class MainWindow : Window
 
         ConfirmCancel.Content = L10n.T("confirm.cancel");
         SetConfirmText();
+        UndoButton.Content = L10n.T("toast.undo");
+        NoteTitle.Text = L10n.T("note.title");
+        NoteHint.Text = L10n.T("note.hint");
+        NoteCancel.Content = L10n.T("confirm.cancel");
+        NoteOk.Content = L10n.T("note.ok");
         ApplyAccessibility();
     }
 
@@ -422,11 +447,10 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 先按光标所在显示器的高度调整窗口高度，再拿到句柄、摆好位置。
+        // 窗口一旦可见就藏不住，先显示再挪动会看到它从默认位置跳到鼠标处——第一次唤出时的抖动就是这么来的。
         AdjustHeight();
         ResetSearch();
-
-        // 先拿到句柄、摆好位置，再显示。窗口一旦可见就藏不住，
-        // 先显示再挪动会看到它从默认位置跳到鼠标处——第一次唤出时的抖动就是这么来的。
         var handle = new WindowInteropHelper(this).EnsureHandle();
         ScreenPlacement.PlaceAtCursor(handle, ScreenMargin);
 
@@ -477,6 +501,9 @@ public partial class MainWindow : Window
         {
             return;
         }
+
+        // 未确认的覆盖层随面板一起收掉，避免下次唤出时残留旧的确认框或备注编辑框。
+        ResetTransientOverlays();
 
         if (PerformanceMode.Enabled)
         {
@@ -613,8 +640,11 @@ public partial class MainWindow : Window
 
     private void AdjustHeight()
     {
-        var work = SystemParameters.WorkArea;
-        Height = Math.Min(DefaultHeight, Math.Max(320, work.Height - 24));
+        // 多屏高度 / DPI 可能不同：用光标所在显示器的工作区换算成 DIP。
+        var workHeightDip = ScreenPlacement.GetCursorWorkAreaHeightDip();
+        Height = workHeightDip <= 0
+            ? DefaultHeight
+            : Math.Min(DefaultHeight, Math.Max(320, workHeightDip - 24));
     }
 
     private void StartEnterAnimation()
@@ -707,12 +737,28 @@ public partial class MainWindow : Window
             }
         }
 
-        if (paths.Count == 0)
+        QueuePrewarm(paths);
+    }
+
+    /// <summary>把一批缩略图交给后台预热；同一时间只跑一批，避免快速滚动时任务叠加。</summary>
+    private void QueuePrewarm(List<string> paths)
+    {
+        if (paths.Count == 0 || Interlocked.CompareExchange(ref _prewarmRunning, 1, 0) != 0)
         {
             return;
         }
 
-        _ = Task.Run(() => ThumbnailConverter.Prewarm(paths));
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                ThumbnailConverter.Prewarm(paths);
+            }
+            finally
+            {
+                Volatile.Write(ref _prewarmRunning, 0);
+            }
+        });
     }
 
     /// <summary>
@@ -750,12 +796,14 @@ public partial class MainWindow : Window
         _ = Task.Run(() =>
         {
             var results = new (ClipboardEntry Entry, int Missing, int Total, int Directories)[targets.Length];
+            var completed = 0;
             try
             {
                 for (var index = 0; index < targets.Length; index++)
                 {
                     var (missing, total, directories) = targets[index].InspectFiles();
                     results[index] = (targets[index], missing, total, directories);
+                    completed = index + 1;
                 }
             }
             catch (Exception ex)
@@ -773,8 +821,10 @@ public partial class MainWindow : Window
                         return;
                     }
 
-                    foreach (var (entry, missing, total, directories) in results)
+                    // 只回填已经算完的项：中途异常时数组尾部的默认值 entry 为 null。
+                    for (var index = 0; index < completed; index++)
                     {
+                        var (entry, missing, total, directories) = results[index];
                         entry.ApplyFileState(missing, total, directories);
                     }
                 }));
@@ -859,6 +909,7 @@ public partial class MainWindow : Window
     {
         if (_entryPositions.Count > 0)
         {
+            EntryList.SelectedItems.Clear();
             EntryList.SelectedIndex = _entryPositions[0];
         }
     }
@@ -874,8 +925,14 @@ public partial class MainWindow : Window
         // 重排时已经数过了，直接取；再跑一遍过滤等于把搜索全文扫描做两次。
         var shown = _shownCount;
         var blobBytes = 0L;
+        var activeCount = 0;
         foreach (var entry in _store.Entries)
         {
+            if (!entry.IsDeleted)
+            {
+                activeCount++;
+            }
+
             if (entry.Kind == EntryKind.Image && entry.Blob is not null)
             {
                 blobBytes += entry.Bytes;
@@ -887,16 +944,16 @@ public partial class MainWindow : Window
         CountText.Text = _kindFilter switch
         {
             "trash" => L10n.F("count.trash", shown),
-            "all" when !searching => L10n.NF(_store.ActiveCount, "count.all.one", "count.all", _store.ActiveCount),
+            "all" when !searching => L10n.NF(activeCount, "count.all.one", "count.all", activeCount),
             "all" => L10n.NF(shown, "count.all.one", "count.all", shown),
-            _ => L10n.F("count.filtered", shown, _store.ActiveCount)
+            _ => L10n.F("count.filtered", shown, activeCount)
         };
 
         // 空提示看的是"列表里有没有东西"，不是"展开的条目数"：
         // 凌晨刚过时今天没有记录、旧日期全部折叠，此时列表里有日期标题，不该提示"没有匹配的记录"。
         EmptyHint.Text = _kindFilter == "trash"
             ? L10n.T("empty.trash")
-            : _store.ActiveCount == 0
+            : activeCount == 0
                 ? L10n.T("empty.history")
                 : L10n.T("empty.noMatch");
         EmptyHint.Visibility = _listItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -907,65 +964,100 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowToast(string message, bool isError = false)
+    private void ShowToast(string message, bool isError = false, bool allowUndo = false)
     {
         StatusText.Text = message;
         StatusText.SetResourceReference(TextBlock.ForegroundProperty, isError ? "DangerBrush" : "TextSecondaryBrush");
+        UndoButton.Visibility = allowUndo ? Visibility.Visible : Visibility.Collapsed;
         _toastTimer.Stop();
         _toastTimer.Start();
     }
 
-    private void CopyEntry(ClipboardEntry entry)
+    private async void CopyEntry(ClipboardEntry entry)
     {
-        if (!ClipboardWriter.Put(entry, out var message))
+        if (_writeBackPending)
         {
-            ShowToast(message, true);
             return;
         }
 
-        Log.Info($"已写回剪切板：{entry.LogTag}");
-        HideAnimated();
+        _writeBackPending = true;
+        try
+        {
+            var (ok, message) = await ClipboardWriter.PutAsync(entry);
+            if (!ok)
+            {
+                ShowToast(message, true);
+                return;
+            }
+
+            Log.Info($"已写回剪切板：{entry.LogTag}");
+            HideAnimated();
+        }
+        finally
+        {
+            _writeBackPending = false;
+        }
     }
 
     /// <summary>
     /// 单击/回车：写入剪切板后隐藏面板，把焦点还给原窗口并自动粘贴一次。
     /// 目标窗口不可用时退化为"只复制"，不会把按键发到别处。
     /// </summary>
-    private void PasteEntry(ClipboardEntry entry)
+    private async void PasteEntry(ClipboardEntry entry)
     {
-        if (!ClipboardWriter.Put(entry, out var message))
+        if (_writeBackPending)
         {
-            ShowToast(message, true);
             return;
         }
 
-        Log.Info($"已写回剪切板：{entry.LogTag}");
-
-        var target = _targetWindow;
-        if (!InputSender.IsUsableTarget(target))
+        _writeBackPending = true;
+        try
         {
-            // 没有可粘贴的目标（例如从托盘点开），保持原来的滑出退场。
-            HideAnimated();
-            return;
-        }
+            var (ok, message) = await ClipboardWriter.PutAsync(entry);
+            if (!ok)
+            {
+                ShowToast(message, true);
+                return;
+            }
 
-        // 立即隐藏，让系统尽快把焦点交还给目标窗口；此时不做退场动画以免拖慢粘贴。
-        SuppressAndHide();
-        var title = entry.Title;
-        Task.Run(() => PasteInto(target, title));
+            Log.Info($"已写回剪切板：{entry.LogTag}");
+
+            var target = _targetWindow;
+            var logTag = entry.LogTag;
+            if (!InputSender.IsUsableTarget(target))
+            {
+                // 没有可粘贴的目标（例如从托盘点开），保持原来的滑出退场。
+                HideAnimated();
+                return;
+            }
+
+            // 立即隐藏，让系统尽快把焦点交还给目标窗口；此时不做退场动画以免拖慢粘贴。
+            SuppressAndHide();
+            // 日志只记脱敏标识，绝不把正文标题交给后台日志。
+            _ = Task.Run(() => InputSender.PasteInto(target, logTag));
+        }
+        finally
+        {
+            _writeBackPending = false;
+        }
     }
-
-    /// <summary>后台线程：确认焦点确实回到目标窗口之后再发 Ctrl+V。</summary>
-    private static void PasteInto(IntPtr target, string title) => InputSender.PasteInto(target, title);
 
     private void SuppressAndHide()
     {
+        ResetTransientOverlays();
         StopScrollAnimation();
         _isHiding = false;
         BeginAnimation(LeftProperty, null);
         Panel.BeginAnimation(OpacityProperty, null);
         Panel.Opacity = 1;
         Hide();
+    }
+
+    /// <summary>收起主面板时清掉确认层与备注编辑层，防止下次唤出时保留上一次的临时状态。</summary>
+    private void ResetTransientOverlays()
+    {
+        ConfirmOverlay.Visibility = Visibility.Collapsed;
+        HideNoteEditor();
     }
 
     /// <summary>由 App 在每次打开面板前告知：粘贴要把焦点还给哪个窗口。</summary>
@@ -983,15 +1075,77 @@ public partial class MainWindow : Window
         HideAnimated();
     }
 
-    private void DeleteEntry(ClipboardEntry entry)
+    private void DeleteEntry(ClipboardEntry entry) => DeleteEntries(new[] { entry });
+
+    private void DeleteEntries(IReadOnlyList<ClipboardEntry> entries)
     {
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var moved = entries.Count == 1
+            ? RemoveSingleEntry(entries[0])
+            : _store.RemoveMany(entries);
+
+        if (moved <= 0)
+        {
+            return;
+        }
+
+        var message = moved == 1 ? L10n.T("toast.deleted") : L10n.F("toast.deletedCount", moved);
+        ShowToast(message, allowUndo: true);
+    }
+
+    private int RemoveSingleEntry(ClipboardEntry entry)
+    {
+        if (entry.IsDeleted)
+        {
+            return 0;
+        }
+
         _store.Remove(entry);
-        ShowToast(L10n.T("toast.deleted"));
+        return 1;
+    }
+
+    private void DeleteSelectedEntries()
+    {
+        if (IsTrashView)
+        {
+            return;
+        }
+
+        var selected = SelectedEntries();
+        if (selected.Count > 0)
+        {
+            DeleteEntries(selected);
+        }
+    }
+
+    /// <summary>当前选中的条目（跳过日期标题）。</summary>
+    private List<ClipboardEntry> SelectedEntries()
+    {
+        var list = new List<ClipboardEntry>();
+        foreach (var item in EntryList.SelectedItems)
+        {
+            if (item is ClipboardEntry entry)
+            {
+                list.Add(entry);
+            }
+        }
+
+        return list;
     }
 
     private void UndoDelete()
     {
         ShowToast(_store.UndoLastDelete() ? L10n.T("toast.undone") : L10n.T("toast.nothingUndo"));
+    }
+
+    private void UndoButton_Click(object sender, RoutedEventArgs e)
+    {
+        UndoButton.Visibility = Visibility.Collapsed;
+        UndoDelete();
     }
 
     private void TogglePin(ClipboardEntry entry)
@@ -1091,6 +1245,14 @@ public partial class MainWindow : Window
 
     private void ShowEntryMenu(ClipboardEntry entry, FrameworkElement target, PlacementMode placement)
     {
+        // 右键点在多选选中的卡片上：给出批量菜单；否则按单击条目处理。
+        var selected = SelectedEntries();
+        if (selected.Count > 1 && selected.Contains(entry))
+        {
+            ShowBatchMenu(selected, target, placement);
+            return;
+        }
+
         if (IsTrashView)
         {
             ShowTrashMenu(entry, target, placement);
@@ -1117,6 +1279,12 @@ public partial class MainWindow : Window
             menu.Items.Add(CreateMenuItem(L10n.T("menu.expand"), () => ShowTextWindow(entry)));
         }
 
+        menu.Items.Add(CreateMenuItem(L10n.T("menu.note"), () => ShowNoteEditor(entry)));
+        if (!string.IsNullOrWhiteSpace(entry.Note))
+        {
+            menu.Items.Add(CreateMenuItem(L10n.T("menu.clearNote"), () => _store.SetNote(entry, null)));
+        }
+
         if (entry.HasFiles)
         {
             // 单张图片可以直接预览；多张走"展开文件"，在缩略图里逐张预览。
@@ -1137,7 +1305,7 @@ public partial class MainWindow : Window
             if (entry.BlobFullPath is { } blob && File.Exists(blob))
             {
                 menu.Items.Add(CreateMenuItem(L10n.T("menu.previewImage"),
-                    () => ShowImagePreview(blob, entry.Title, this)));
+                    () => ShowImagePreview(blob, entry.Title, this, () => entry.Title)));
             }
 
             menu.Items.Add(CreateMenuItem(L10n.T("menu.open"), () => OpenEntry(entry)));
@@ -1177,7 +1345,7 @@ public partial class MainWindow : Window
         try
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            Log.Info($"已用系统默认方式打开：{path}");
+            Log.Info("已用系统默认方式打开");
         }
         catch (Exception ex)
         {
@@ -1255,7 +1423,13 @@ public partial class MainWindow : Window
     /// 预览窗设成它的 Owner，自然压在它上面并随它一起关闭。
     /// 同一个文件只保留一个预览窗，重复请求时激活已经打开的那个。
     /// </summary>
-    private Window? ShowImagePreview(string path, string title, Window owner)
+    private Window? ShowImagePreview(string path, string title, Window owner) =>
+        OpenImagePreview(path, title, owner, null);
+
+    private Window? ShowImagePreview(string path, string title, Window owner, Func<string>? titleProvider) =>
+        OpenImagePreview(path, title, owner, titleProvider);
+
+    private Window? OpenImagePreview(string path, string title, Window owner, Func<string>? titleProvider)
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
@@ -1269,7 +1443,7 @@ public partial class MainWindow : Window
             return null;
         }
 
-        var window = new ImageWindow(path, title, owner)
+        var window = new ImageWindow(path, title, owner, titleProvider)
         {
             WindowStartupLocation = WindowStartupLocation.Manual
         };
@@ -1338,6 +1512,107 @@ public partial class MainWindow : Window
         ShowToast(L10n.T("toast.purged"));
     }
 
+    /// <summary>多选后的批量操作菜单：普通视图可批量置顶 / 移入回收站，回收站可批量恢复 / 彻底删除。</summary>
+    private void ShowBatchMenu(List<ClipboardEntry> entries, FrameworkElement target, PlacementMode placement)
+    {
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("ContextMenuStyle"),
+            PlacementTarget = target,
+            Placement = placement
+        };
+
+        if (IsTrashView)
+        {
+            menu.Items.Add(CreateMenuItem(L10n.F("menu.restoreMany", entries.Count),
+                () => RestoreEntries(entries)));
+            menu.Items.Add(CreateMenuItem(L10n.F("menu.purgeMany", entries.Count),
+                () => PurgeEntries(entries)));
+        }
+        else
+        {
+            var unpinned = entries.Where(item => !item.IsPinned).ToList();
+            var pinned = entries.Where(item => item.IsPinned).ToList();
+            if (unpinned.Count > 0)
+            {
+                menu.Items.Add(CreateMenuItem(L10n.F("menu.pinMany", unpinned.Count),
+                    () => PinEntries(unpinned, true)));
+            }
+
+            if (pinned.Count > 0)
+            {
+                menu.Items.Add(CreateMenuItem(L10n.F("menu.unpinMany", pinned.Count),
+                    () => PinEntries(pinned, false)));
+            }
+
+            if (menu.Items.Count > 0)
+            {
+                menu.Items.Add(new Separator());
+            }
+
+            menu.Items.Add(CreateMenuItem(L10n.F("menu.trashMany", entries.Count),
+                () => DeleteEntries(entries)));
+        }
+
+        menu.IsOpen = true;
+    }
+
+    private void PinEntries(IReadOnlyCollection<ClipboardEntry> entries, bool pinned) =>
+        _store.SetPinned(entries, pinned);
+
+    private void RestoreEntries(IReadOnlyCollection<ClipboardEntry> entries)
+    {
+        var restored = _store.RestoreMany(entries);
+        if (restored > 0)
+        {
+            ShowToast(L10n.F("toast.restoredCount", restored));
+        }
+    }
+
+    private void PurgeEntries(IReadOnlyCollection<ClipboardEntry> entries)
+    {
+        var purged = _store.PurgeMany(entries);
+        if (purged > 0)
+        {
+            ShowToast(L10n.F("toast.purgedCount", purged));
+        }
+    }
+
+    // ---------- 备注 ----------
+
+    private void ShowNoteEditor(ClipboardEntry entry)
+    {
+        _noteTarget = entry;
+        NoteInput.Text = entry.Note ?? string.Empty;
+        NoteOverlay.Visibility = Visibility.Visible;
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            NoteInput.Focus();
+            NoteInput.SelectAll();
+        }));
+    }
+
+    private void HideNoteEditor()
+    {
+        NoteOverlay.Visibility = Visibility.Collapsed;
+        _noteTarget = null;
+    }
+
+    private void CommitNote()
+    {
+        var target = _noteTarget;
+        if (target is not null)
+        {
+            _store.SetNote(target, NoteInput.Text);
+        }
+
+        HideNoteEditor();
+    }
+
+    private void NoteOk_Click(object sender, RoutedEventArgs e) => CommitNote();
+
+    private void NoteCancel_Click(object sender, RoutedEventArgs e) => HideNoteEditor();
+
     private MenuItem CreateMenuItem(string header, Action action)
     {
         var item = new MenuItem
@@ -1367,6 +1642,7 @@ public partial class MainWindow : Window
             : Math.Clamp(current + delta, 0, _entryPositions.Count - 1);
 
         var position = _entryPositions[index];
+        EntryList.SelectedItems.Clear();
         EntryList.SelectedIndex = position;
         EntryList.ScrollIntoView(_listItems[position]);
     }
@@ -1438,31 +1714,68 @@ public partial class MainWindow : Window
         var inSearch = SearchBox.IsKeyboardFocusWithin;
         var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
 
+        if (e.Key == Key.Escape)
+        {
+            if (CalendarPopup.IsOpen)
+            {
+                // 日历弹窗是独立窗口，Esc 的第一层应该收它。
+                CalendarPopup.IsOpen = false;
+            }
+            else if (ConfirmOverlay.Visibility == Visibility.Visible)
+            {
+                ConfirmOverlay.Visibility = Visibility.Collapsed;
+            }
+            else if (NoteOverlay.Visibility == Visibility.Visible)
+            {
+                HideNoteEditor();
+            }
+            else if (_searchExpanded)
+            {
+                // 搜索展开时，Esc 先收起搜索，再按一次才关闭面板。
+                CollapseSearch();
+            }
+            else
+            {
+                HideAnimated();
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        // 备注编辑层打开时只响应 Enter 确认 / Esc 取消，避免误触底层列表操作。
+        if (NoteOverlay.Visibility == Visibility.Visible)
+        {
+            if (e.Key == Key.Enter)
+            {
+                CommitNote();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (ConfirmOverlay.Visibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        if (e.Key == Key.F && control)
+        {
+            ExpandSearch();
+            e.Handled = true;
+            return;
+        }
+
+        // 搜索框里的 Enter / Up / Down / Ctrl+Z / Delete / 数字键全部交给 TextBox 自己处理：
+        // 否则输入查询时按 Enter 会直接把旧结果粘贴出去，Ctrl+Z 会误撤销删除。
+        if (inSearch)
+        {
+            return;
+        }
+
         switch (e.Key)
         {
-            case Key.Escape:
-                if (CalendarPopup.IsOpen)
-                {
-                    // 日历弹窗是独立窗口，Esc 的第一层应该收它。
-                    CalendarPopup.IsOpen = false;
-                }
-                else if (ConfirmOverlay.Visibility == Visibility.Visible)
-                {
-                    ConfirmOverlay.Visibility = Visibility.Collapsed;
-                }
-                else if (_searchExpanded)
-                {
-                    // 搜索展开时，Esc 先收起搜索，再按一次才关闭面板。
-                    CollapseSearch();
-                }
-                else
-                {
-                    HideAnimated();
-                }
-
-                e.Handled = true;
-                return;
-
             case Key.Enter:
                 if (EntryList.SelectedItem is ClipboardEntry selected)
                 {
@@ -1482,43 +1795,25 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
 
-            case Key.F when control:
-                ExpandSearch();
-                e.Handled = true;
-                return;
-
             case Key.Z when control:
                 UndoDelete();
                 e.Handled = true;
                 return;
-        }
 
-        // 搜索框里的 Delete 和数字键交给文本框自己处理。
-        if (inSearch)
-        {
-            return;
-        }
-
-        switch (e.Key)
-        {
             case Key.Delete:
-                if (EntryList.SelectedItem is ClipboardEntry entry)
-                {
-                    DeleteEntry(entry);
-                }
-
+                DeleteSelectedEntries();
                 e.Handled = true;
-                break;
+                return;
 
             case >= Key.D1 and <= Key.D9:
                 CopyByIndex(e.Key - Key.D1);
                 e.Handled = true;
-                break;
+                return;
 
             case >= Key.NumPad1 and <= Key.NumPad9:
                 CopyByIndex(e.Key - Key.NumPad1);
                 e.Handled = true;
-                break;
+                return;
         }
     }
 
@@ -1554,6 +1849,15 @@ public partial class MainWindow : Window
 
     private void Card_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        // 在卡片按钮上按下、或按着 Ctrl/Shift 多选时，不启动整卡拖拽。
+        if (e.ChangedButton != MouseButton.Left ||
+            IsInsideButton(e.OriginalSource as DependencyObject) ||
+            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0)
+        {
+            _cardDragArmed = false;
+            return;
+        }
+
         _cardDragOrigin = e.GetPosition(this);
         _cardDragArmed = true;
     }
@@ -1617,8 +1921,10 @@ public partial class MainWindow : Window
 
     private void Card_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        // Ctrl / Shift 单击是 ListBox 的扩展多选，不触发粘贴。
         if (e.ChangedButton != MouseButton.Left ||
             IsInsideButton(e.OriginalSource as DependencyObject) ||
+            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0 ||
             DateTime.UtcNow < _suppressClickUntil)
         {
             return;
@@ -1672,7 +1978,7 @@ public partial class MainWindow : Window
         }
 
         var count = _store.ClearUnpinned();
-        ShowToast(count == 0 ? L10n.T("toast.noUnpinned") : L10n.F("toast.clearedCount", count));
+        ShowToast(count == 0 ? L10n.T("toast.noUnpinned") : L10n.F("toast.clearedCount", count), allowUndo: count > 0);
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => HideAnimated();

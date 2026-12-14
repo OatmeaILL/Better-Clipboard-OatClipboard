@@ -38,6 +38,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     private bool _previewPathResolved;
     private string? _titleCache;
     private bool _titleResolved;
+    private string? _note;
     private string? _subtitleCache;
     private bool _subtitleResolved;
     private string? _tooltipCache;
@@ -107,6 +108,24 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     public long Bytes { get; set; }
 
     public List<string>? Files { get; set; }
+
+    /// <summary>用户起的备注 / 别名。非空时作为卡片显示标题并参与搜索，不改动原始内容。</summary>
+    public string? Note
+    {
+        get => _note;
+        set
+        {
+            if (string.Equals(_note, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _note = value;
+            _titleResolved = false;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Title));
+        }
+    }
 
     /// <summary>
     /// 大图只保留原文件引用、没有复制像素副本。
@@ -193,6 +212,11 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
 
     private string BuildTitle()
     {
+        if (!string.IsNullOrWhiteSpace(Note))
+        {
+            return Note;
+        }
+
         switch (Kind)
         {
             case EntryKind.Image:
@@ -390,14 +414,27 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
             return 0;
         }
 
+        // 生成新列表而不是原地 RemoveAll：后台文件状态扫描可能正持有旧的 Files 引用，
+        // 整体替换引用不会让它的枚举抛“集合已修改”。
         var remove = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
-        if (files.RemoveAll(remove.Contains) == 0)
+        var remaining = new List<string>(files.Count);
+        foreach (var path in files)
+        {
+            if (!remove.Contains(path))
+            {
+                remaining.Add(path);
+            }
+        }
+
+        if (remaining.Count == files.Count)
         {
             return files.Count;
         }
 
+        Files = remaining;
+
         // 文件集合变了，所有派生展示字段都要重算。
-        _filesTotal = files.Count;
+        _filesTotal = remaining.Count;
         _directoryCount = 0;
         _missingFiles = 0;
         _titleResolved = false;
@@ -419,7 +456,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(PreviewPath));
         OnPropertyChanged(nameof(IconRequest));
 
-        return files.Count;
+        return remaining.Count;
     }
 
     /// <summary>
@@ -428,14 +465,16 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
     /// </summary>
     public (int Missing, int Total, int Directories) InspectFiles()
     {
-        if (!HasFiles)
+        // 先抓一份当前引用：界面线程移除文件时会整体替换 Files，后台用旧引用扫描不会抛异常。
+        var files = Files;
+        if (files is not { Count: > 0 })
         {
             return (0, 0, 0);
         }
 
         var missing = 0;
         var directories = 0;
-        foreach (var path in Files!)
+        foreach (var path in files)
         {
             if (Directory.Exists(path))
             {
@@ -447,7 +486,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
             }
         }
 
-        return (missing, Files.Count, directories);
+        return (missing, files.Count, directories);
     }
 
     /// <summary>界面线程调用：应用后台检查的结果，只有变化时才通知界面。</summary>

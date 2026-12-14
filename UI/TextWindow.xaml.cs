@@ -1,9 +1,12 @@
+using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using OatClipboard.Core;
 
 namespace OatClipboard.UI;
@@ -38,6 +41,11 @@ public partial class TextWindow : Window
     /// <summary>已经在关闭流程中，避免再次 Close 抛"窗口关闭期间无法..."。</summary>
     private bool _closing;
 
+    /// <summary>弹出另存为对话框期间窗口会失焦，不能因此关闭自己。</summary>
+    private bool _suppressAutoHide;
+
+    private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+
     private readonly DateTime _shownAt = DateTime.UtcNow;
 
     public TextWindow(string title, string text)
@@ -63,6 +71,12 @@ public partial class TextWindow : Window
         Loaded += OnLoaded;
         UpdatePinVisual();
 
+        _statusTimer.Tick += (_, _) =>
+        {
+            _statusTimer.Stop();
+            ActionStatus.Visibility = Visibility.Collapsed;
+        };
+
         // 主面板和设置窗即时换语言，预览窗口也应该跟着换，而不是要用户重新打开。
         L10n.LanguageChanged += OnLanguageChanged;
         Closed += (_, _) => L10n.LanguageChanged -= OnLanguageChanged;
@@ -76,6 +90,11 @@ public partial class TextWindow : Window
         if (ViewerHint.Visibility == Visibility.Visible)
         {
             ViewerHint.Text = L10n.T("text.wrapHint");
+        }
+
+        if (ActionStatus.Visibility == Visibility.Visible && _lastStatusKey is not null)
+        {
+            ActionStatus.Text = L10n.T(_lastStatusKey);
         }
 
         UpdateLoadMore();
@@ -126,12 +145,21 @@ public partial class TextWindow : Window
     private void ApplyLanguage()
     {
         Title = L10n.T("app.title") + " · " + _shortTitle;
+        CopyButton.ToolTip = L10n.T("text.copy");
+        SaveButton.ToolTip = L10n.T("text.save");
         PinButton.ToolTip = L10n.T("text.pin");
         CloseButton.ToolTip = L10n.T("text.close");
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (PerformanceMode.Enabled || !AnimationHelper.AnimationsEnabled)
+        {
+            RootShift.X = 0;
+            Root.Opacity = 1;
+            return;
+        }
+
         // 从主窗口右侧平滑滑入，而不是直接跳出来。
         RootShift.X = SlideInOffset;
         Root.Opacity = 0;
@@ -167,24 +195,39 @@ public partial class TextWindow : Window
 
     private void UpdatePinVisual()
     {
-        var key = Topmost ? "AccentBrush" : "TextSecondaryBrush";
-        if (TryFindResource(key) is Brush brush)
+        if (Topmost)
         {
-            PinIcon.Stroke = brush;
-            PinIcon.Fill = Topmost ? brush : null;
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentBrush");
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentBrush");
+        }
+        else
+        {
+            PinIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextSecondaryBrush");
+            PinIcon.Fill = null;
         }
     }
 
     /// <summary>非置顶时，点击窗口外（窗口失活）自动退场。</summary>
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (Topmost || _closing)
+        if (Topmost || _closing || _suppressAutoHide)
         {
             return;
         }
 
         // 显示瞬间可能因主面板让位而短暂失活，200ms 内不关，避免"一闪就没"和 Close 重入。
         if ((DateTime.UtcNow - _shownAt).TotalMilliseconds < 200)
+        {
+            return;
+        }
+
+        RequestClose();
+    }
+
+    /// <summary>所有关闭入口统一走这里，防止关闭过程中再次失焦触发第二次 Close。</summary>
+    private void RequestClose()
+    {
+        if (_closing)
         {
             return;
         }
@@ -199,7 +242,99 @@ public partial class TextWindow : Window
         }));
     }
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs e) => RequestClose();
+
+    private string? _lastStatusKey;
+
+    private void ShowStatus(string key)
+    {
+        _lastStatusKey = key;
+        ShowStatusMessage(L10n.T(key), false);
+    }
+
+    private void ShowStatusMessage(string message, bool isError)
+    {
+        ActionStatus.SetResourceReference(
+            TextBlock.ForegroundProperty, isError ? "DangerBrush" : "AccentBrush");
+        ActionStatus.Text = message;
+        ActionStatus.Visibility = Visibility.Visible;
+        _statusTimer.Stop();
+        _statusTimer.Start();
+    }
+
+    /// <summary>复制完整文本（包括还没点“继续加载”的部分）。</summary>
+    private void Copy_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(_fullText))
+            {
+                return;
+            }
+
+            Clipboard.SetText(_fullText);
+            ShowStatus("text.copied");
+            Log.Info("已从文本预览复制全文");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("复制文本预览失败", ex);
+            _lastStatusKey = null;
+            ShowStatusMessage(L10n.T("clip.writeFailed") + ex.Message, true);
+        }
+    }
+
+    /// <summary>把完整文本另存为 UTF-8（带 BOM，记事本直接识别）的 .txt。</summary>
+    private async void Save_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = L10n.T("dialog.saveAs"),
+                Filter = L10n.T("dialog.txtFilter"),
+                DefaultExt = ".txt",
+                AddExtension = true,
+                OverwritePrompt = true,
+                FileName = $"OatClipboard-{DateTime.Now:yyyyMMdd-HHmmss}.txt"
+            };
+
+            _suppressAutoHide = true;
+            bool? result;
+            try
+            {
+                result = dialog.ShowDialog(this);
+            }
+            finally
+            {
+                _suppressAutoHide = false;
+            }
+
+            if (result != true)
+            {
+                return;
+            }
+
+            // 大文本写盘放到后台，避免保存期间界面卡住。
+            await File.WriteAllTextAsync(dialog.FileName, _fullText, new UTF8Encoding(true));
+            if (_closing)
+            {
+                return;
+            }
+
+            ShowStatus("text.saved");
+            Log.Info("已从文本预览另存为 txt");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("另存文本失败", ex);
+            if (!_closing)
+            {
+                _lastStatusKey = null;
+                ShowStatusMessage(L10n.T("toast.saveFailed") + ex.Message, true);
+            }
+        }
+    }
 
     /// <summary>Ctrl + 滚轮放大缩小字号。</summary>
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -218,7 +353,7 @@ public partial class TextWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            Close();
+            RequestClose();
             e.Handled = true;
         }
     }

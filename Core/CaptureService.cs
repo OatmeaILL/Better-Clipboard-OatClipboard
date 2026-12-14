@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Windows;
 
@@ -17,15 +18,54 @@ internal sealed class CaptureService
     /// <summary>补读间隔：截图工具先占住剪贴板再挂位图，第一次读取常常落空。</summary>
     private static readonly int[] RetryDelaysMs = { 120, 300 };
 
+    /// <summary>PNG 字节哈希 → 像素哈希的缓存：同一份 PNG 再复制时跳过整图解码。</summary>
+    private static readonly ConcurrentDictionary<string, string> PngHashCache = new(StringComparer.Ordinal);
+
+    private const int PngHashCacheLimit = 64;
+
+    /// <summary>超过这个像素数不再整图解码算像素哈希（Bgra32 下约 96 MB 上限），退回字节哈希。</summary>
+    private const long MaxPixelHashPixels = 24_000_000;
+
     /// <summary>每次剪切板事件递增；重试时比对，避免过期回填覆盖后面的复制。</summary>
     private int _captureGeneration;
 
+    private HashSet<string> _excludedProcesses = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>暂停记录：暂停期间不捕获新内容，并使正在等待的补读作废。</summary>
+    public bool Paused { get; set; }
+
     public CaptureService(HistoryStore store) => _store = store;
+
+    /// <summary>设置“排除的应用”进程名集合（不含路径，大小写不敏感，.exe 可省略）。</summary>
+    public void SetExcludedProcesses(IEnumerable<string> names)
+    {
+        _excludedProcesses = new HashSet<string>(
+            names.Select(NormalizeProcessName).Where(name => name.Length > 0),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static string NormalizeProcessName(string? name) => AppSettings.NormalizeProcessName(name);
 
     /// <summary>必须在 UI 线程调用。</summary>
     public void HandleClipboardUpdate()
     {
         var generation = ++_captureGeneration;
+
+        if (Paused)
+        {
+            return;
+        }
+
+        if (_excludedProcesses.Count > 0)
+        {
+            var owner = ClipboardCapture.GetOwnerProcessName();
+            if (owner is not null && _excludedProcesses.Contains(owner))
+            {
+                Log.Info("跳过本次复制：来源应用在排除名单中");
+                return;
+            }
+        }
+
         Capture(generation, attempt: 0);
     }
 
@@ -56,13 +96,8 @@ internal sealed class CaptureService
             return;
         }
 
-        // 补读只用来补图片；期间用户可能又复制了别的内容，
-        // 那些内容会触发自己的事件，这里不重复入库。
-        if (attempt > 0 && draft.Kind != EntryKind.Image)
-        {
-            return;
-        }
-
+        // 期间如果用户又复制了新内容，_captureGeneration 已经变化，
+        // 补读不会走到这里；所以这里读到的就是当前剪贴板内容，任何类型都应入库。
         Store(draft);
     }
 
@@ -122,10 +157,33 @@ internal sealed class CaptureService
             {
                 // PNG 分支原样保存字节（保留透明通道），哈希按像素算，
                 // 这样同一张图无论以 PNG 还是位图进来都落到同一个哈希。
+                var byteHash = ClipboardCapture.HashBytes(pngBytes);
+                if (PngHashCache.TryGetValue(byteHash, out var cachedHash))
+                {
+                    return (Bytes: pngBytes, Hash: cachedHash);
+                }
+
+                // 超大图不整图解码：64 MP 的 Bgra32 副本就是 256 MB，
+                // 只为算哈希再解一遍不值得，退回字节哈希。
+                if (ImageBlobs.TryReadPngSize(pngBytes, out var pngWidth, out var pngHeight) &&
+                    (long)pngWidth * pngHeight > MaxPixelHashPixels)
+                {
+                    return (Bytes: pngBytes, Hash: byteHash);
+                }
+
                 var decoded = ClipboardCapture.DecodePng(pngBytes);
-                var pixelHash = decoded is null
-                    ? ClipboardCapture.HashBytes(pngBytes)
-                    : ClipboardCapture.HashPixels(decoded);
+                var pixelHash = decoded is null ? byteHash : ClipboardCapture.HashPixels(decoded);
+
+                if (decoded is not null)
+                {
+                    if (PngHashCache.Count >= PngHashCacheLimit)
+                    {
+                        PngHashCache.Clear();
+                    }
+
+                    PngHashCache[byteHash] = pixelHash;
+                }
+
                 return (Bytes: pngBytes, Hash: pixelHash);
             }
 
@@ -150,6 +208,9 @@ internal sealed class CaptureService
     /// </summary>
     public void BackfillFilePreviews()
     {
+        // 先收集待补清单，再由一个批处理任务按并发闸推进，
+        // 避免历史里图片文件很多时瞬间创建上百个挂起任务。
+        var pending = new List<(ClipboardEntry Entry, string Source)>();
         foreach (var entry in _store.Entries.ToList())
         {
             if (!entry.HasFiles)
@@ -160,9 +221,53 @@ internal sealed class CaptureService
             if (entry.Preview is null ||
                 !File.Exists(Path.Combine(AppPaths.ThumbsDir, entry.Preview)))
             {
-                TryGenerateFilePreview(entry);
+                var source = FindPreviewSource(entry);
+                if (source is not null)
+                {
+                    pending.Add((entry, source));
+                }
             }
         }
+
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Parallel.ForEachAsync(
+                    pending,
+                    new ParallelOptions { MaxDegreeOfParallelism = 3 },
+                    async (item, _) =>
+                    {
+                        var id = item.Entry.Id;
+                        var ok = false;
+                        await PreviewGate.WaitAsync().ConfigureAwait(false);
+                        try
+                        {
+                            ok = FilePreview.TryCreate(item.Source, id);
+                        }
+                        finally
+                        {
+                            PreviewGate.Release();
+                        }
+
+                        if (ok)
+                        {
+                            OnUiThread(() => item.Entry.SetPreview(id + ".png"));
+                        }
+                    }).ConfigureAwait(false);
+
+                OnUiThread(() => _store.RequestSave());
+            }
+            catch (Exception ex)
+            {
+                Log.Error("生成文件预览异常", ex);
+            }
+        });
     }
 
     /// <summary>文件本身是图片时生成缩略图，失败则界面继续显示系统图标。</summary>
@@ -233,7 +338,7 @@ internal sealed class CaptureService
     private void StoreImage(byte[] bytes, string hash)
     {
         // 先查重，避免为重复图片白白写一份缓存。
-        var existing = _store.FindByHash(hash);
+        var existing = _store.FindByHash(hash, EntryKind.Image);
         if (existing is not null)
         {
             _store.Bump(existing);

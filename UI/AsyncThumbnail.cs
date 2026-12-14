@@ -80,33 +80,38 @@ public sealed class AsyncThumbnail : Image
 
             var cts = new CancellationTokenSource();
             _load = cts;
-
-            // 低性能模式：滚动期间先不解码，等停下来再补。
-            // 快速拖动时新露出的卡片会一个接一个触发解码，这是拖动时 CPU 和磁盘的主要来源。
-            if (PerformanceMode.Enabled)
+            try
             {
-                await ScrollActivity.WaitForIdleAsync(
-                    TimeSpan.FromMilliseconds(220), TimeSpan.FromSeconds(2), cts.Token);
-            }
-
-            // 后台解码。await 之后不保证回到 UI 线程，所以结果统一用 Dispatcher 送回去。
-            var image = await ThumbnailConverter.LoadAsync(path);
-
-            await Dispatcher.InvokeAsync(() =>
-            {
-                // 等待期间控件可能被回收、路径换成别的条目，旧结果必须丢弃。
-                if (!cts.IsCancellationRequested)
+                // 低性能模式：滚动期间先不解码，等停下来再补。
+                // 快速拖动时新露出的卡片会一个接一个触发解码，这是拖动时 CPU 和磁盘的主要来源。
+                if (PerformanceMode.Enabled)
                 {
-                    Source = image;
+                    await ScrollActivity.WaitForIdleAsync(
+                        TimeSpan.FromMilliseconds(220), TimeSpan.FromSeconds(2), cts.Token);
                 }
 
+                // 后台解码。await 之后不保证回到 UI 线程，所以结果统一用 Dispatcher 送回去。
+                var image = await ThumbnailConverter.LoadAsync(path);
+
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    // 等待期间控件可能被回收、路径换成别的条目，旧结果必须丢弃。
+                    if (!cts.IsCancellationRequested)
+                    {
+                        Source = image;
+                    }
+                });
+            }
+            finally
+            {
                 if (ReferenceEquals(_load, cts))
                 {
                     _load = null;
                 }
 
+                // 取消路径（例如在等滚动空闲时被换掉）也要释放 CTS。
                 cts.Dispose();
-            });
+            }
         }
         catch (OperationCanceledException)
         {

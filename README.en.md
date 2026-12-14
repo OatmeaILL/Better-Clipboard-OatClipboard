@@ -15,10 +15,15 @@ Win+V sometimes drops entries for no obvious reason. OatClipboard writes every c
 ## Features
 
 - Text, rich text (RTF / HTML), clipboard images, image files, files and folders
-- Pin, search, filter by type, and a trash you can restore from
-- Entries are grouped by day and collapse from the header; the calendar jumps to any date that has entries
+- Pin, search (with match highlighting and a titles-only mode), filter by type, and a trash you can restore from
+- Entries are grouped by day and collapse from the header; right-click a day header to collapse all / expand today only / expand the last 7 days / expand all; the calendar jumps to any date that has entries
 - Click an entry to write it back and paste it into the window you came from
 - Or drag an entry straight into another application
+- Multi-select with `Ctrl` / `Shift`, then right-click to pin, unpin, or trash in bulk; restore or delete in bulk from the trash
+- Add a note to any entry (shown as its title and searchable)
+- Pause capture (tray menu) and exclude apps by process name (Settings → General)
+- Export / import history as a zip archive (Settings → Storage); the index is also backed up daily, keeping the last 5 copies
+- Copy the full text or save it as `.txt` from the text preview window
 - Take over Win+V (restarts Explorer once)
 - Light, dark, or follow-system theme
 - Chinese and English interface, switchable in settings
@@ -77,13 +82,13 @@ Language, theme, shortcut, run at login, Win+V takeover, and cleanup are grouped
 | `OatClipboard-0.4.0-win-x64.zip` | 241 KB | Yes |
 | `OatClipboard-0.4.0-win-x64-portable.exe` | 66 MB | No |
 
-Both packages do the same thing; the 67 MB one bundles the runtime.
+Both packages do the same thing; the 66 MB one bundles the runtime.
 
 Extract anywhere writable. History lives in `data\` beside the exe, so `C:\Program Files` will fail and the app says so on startup.
 
 ### Installing the runtime
 
-The 152 KB package needs the .NET 10 runtime on the machine:
+The 241 KB package needs the .NET 10 runtime on the machine:
 
 ```powershell
 winget install Microsoft.DotNet.DesktopRuntime.10
@@ -102,10 +107,10 @@ Output: `bin\Release\net10.0-windows\OatClipboard.exe`. It starts in the tray; `
 ### Publishing
 
 ```powershell
-# Framework-dependent, 152 KB
+# Framework-dependent, about 200 KB
 dotnet publish -c Release -r win-x64 --self-contained false
 
-# Self-contained single file, 67 MB
+# Self-contained single file, about 66 MB
 dotnet publish -c Release -r win-x64 --self-contained `
   -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
   -p:IncludeNativeLibrariesForSelfExtract=true
@@ -123,6 +128,8 @@ The app itself is 450 KB with no NuGet packages.
 | `data\settings.json` | settings |
 | `data\blobs\` | clipboard image PNGs, gone for good if deleted |
 | `data\thumbs\` | thumbnails |
+| `data\backups\` | daily index backups, last 5 kept |
+| `data\drag\` | temporary PNGs exported for drag-and-drop, cleaned after a day |
 | `data\log.txt` | log, rotates at 2 MB |
 
 Files and folders are recorded as paths, not copied. OatClipboard never touches them.

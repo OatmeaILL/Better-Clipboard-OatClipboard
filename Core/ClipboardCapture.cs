@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
@@ -82,7 +84,8 @@ internal static class ClipboardCapture
 
     public static IDataObject? TryGetDataObject()
     {
-        for (var attempt = 1; attempt <= 6; attempt++)
+        // 只做很短的同步重试：更长的等待交给 CaptureService 的补读（异步、不阻塞界面线程）。
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
             try
             {
@@ -91,11 +94,43 @@ internal static class ClipboardCapture
             catch (Exception ex)
             {
                 Log.Warn($"读取剪切板失败（第 {attempt} 次）：{ex.Message}");
-                Thread.Sleep(25);
+                if (attempt < 3)
+                {
+                    Thread.Sleep(10);
+                }
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 取当前剪贴板所有者的进程名（不含 .exe），用于“排除的应用”名单。
+    /// 读不到时返回 null，调用方按不排除处理。
+    /// </summary>
+    public static string? GetOwnerProcessName()
+    {
+        try
+        {
+            var owner = GetClipboardOwner();
+            if (owner == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            GetWindowThreadProcessId(owner, out var processId);
+            if (processId == 0)
+            {
+                return null;
+            }
+
+            using var process = Process.GetProcessById((int)processId);
+            return process.ProcessName;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static bool TryRead(IDataObject data, out CaptureDraft draft, out string reason, out bool retryable)
@@ -452,8 +487,8 @@ internal static class ClipboardCapture
         BitmapSource? source = null;
         string? lastError = null;
 
-        // 只多试一次、等 40ms：更长的等待交给 CaptureService 的补读，
-        // 避免在一次事件里长时间占用 UI 线程。
+        // 只多试一次、等 10ms：更长的等待交给 CaptureService 的异步补读，
+        // 避免在一次事件里长时间占用 UI 线程（之前最长会卡近 200ms）。
         for (var attempt = 1; attempt <= 2 && source is null; attempt++)
         {
             try
@@ -479,7 +514,7 @@ internal static class ClipboardCapture
 
             if (source is null && attempt < 2)
             {
-                Thread.Sleep(40);
+                Thread.Sleep(10);
             }
         }
 
@@ -654,10 +689,50 @@ internal static class ClipboardCapture
 
     private static byte[] ReadAll(Stream stream)
     {
+        // 已知长度时一次性分配精确数组，避免 MemoryStream 扩容 + ToArray 的双份拷贝
+        // （PNG 上限 64 MB，原来峰值会瞬时多分配一倍）。
+        if (stream.CanSeek)
+        {
+            var remaining = stream.Length - stream.Position;
+            if (remaining >= 0 && remaining <= int.MaxValue)
+            {
+                if (remaining == 0)
+                {
+                    return Array.Empty<byte>();
+                }
+
+                var exact = new byte[remaining];
+                var read = 0;
+                while (read < exact.Length)
+                {
+                    var count = stream.Read(exact, read, exact.Length - read);
+                    if (count <= 0)
+                    {
+                        break;
+                    }
+
+                    read += count;
+                }
+
+                if (read != exact.Length)
+                {
+                    Array.Resize(ref exact, read);
+                }
+
+                return exact;
+            }
+        }
+
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         return buffer.ToArray();
     }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetClipboardOwner();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
     /// <summary>枚举格式只用于日志，本身失败不应影响主流程。</summary>
     private static string SafeFormats(IDataObject data)

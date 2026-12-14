@@ -119,8 +119,38 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Knob" Property="Background" Value="{DynamicResource OnAccentBrush}" />
                                 <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
                                 <Setter TargetName="Knob" Property="Margin" Value="0,0,3,0" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 次级操作按钮：导出 / 导入等 -->
+        <Style x:Key="ActionButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" CornerRadius="6" Padding="{TemplateBinding Padding}"
+                                Background="{DynamicResource InputBgBrush}"
+                                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource PressedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -276,6 +306,16 @@
                                               VerticalAlignment="Center" Checked="LowPerf_Toggled"
                                               Unchecked="LowPerf_Toggled" />
                             </Grid>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
+
+                            <TextBlock x:Name="ExcludedTitle" Text="排除的应用" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="ExcludedHint" Text="这些程序复制的内容不会进入历史。填进程名，用逗号分隔，例如 KeePass, WeChat（可省略 .exe）。"
+                                       Style="{StaticResource SectionHint}" />
+                            <TextBox x:Name="ExcludedBox" Style="{StaticResource SettingInputStyle}"
+                                     Width="300" HorizontalAlignment="Left" TextAlignment="Left" Padding="8,0"
+                                     LostFocus="Excluded_LostFocus" KeyDown="Excluded_KeyDown"
+                                     ToolTip="多个进程名用逗号或分号分隔" />
                         </StackPanel>
 
                         <!-- 快捷键：打开面板的全局热键、接管 Win+V -->
@@ -343,6 +383,24 @@
                                 <RadioButton x:Name="Batch50" Content="50" Tag="50" GroupName="Batch"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
                             </StackPanel>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="SearchTitleOnlyTitle" Text="仅搜索标题与文件名" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock x:Name="SearchTitleOnlyHint" Text="开启后搜索不扫描正文，只匹配标题、副标题、备注和文件名；长文本很多时搜索更快。"
+                                               FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="SearchTitleOnlySwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                              VerticalAlignment="Center" Checked="SearchTitleOnly_Toggled"
+                                              Unchecked="SearchTitleOnly_Toggled" />
+                            </Grid>
                         </StackPanel>
 
                         <!-- 存储：保留天数、回收站、启动清空 -->
@@ -387,6 +445,20 @@
                                               VerticalAlignment="Center" Checked="ClearOnStartup_Toggled"
                                               Unchecked="ClearOnStartup_Toggled" />
                             </Grid>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
+
+                            <TextBlock x:Name="TransferTitle" Text="导出与导入" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="TransferHint" Text="导出为 zip 包（索引、图片原图与缩略图）；导入会把包里的记录合并到当前历史，重复的自动跳过。程序每天还会自动备份索引，保留最近 5 份。"
+                                       Style="{StaticResource SectionHint}" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="ExportButton" Content="导出历史…" Click="Export_Click"
+                                        Style="{StaticResource ActionButtonStyle}" />
+                                <Button x:Name="ImportButton" Content="导入历史…" Click="Import_Click"
+                                        Style="{StaticResource ActionButtonStyle}" />
+                            </StackPanel>
+                            <TextBlock x:Name="TransferStatus" FontSize="10.5" Margin="0,8,0,0" TextWrapping="Wrap"
+                                       Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" />
                         </StackPanel>
                     </Grid>
                 </ScrollViewer>

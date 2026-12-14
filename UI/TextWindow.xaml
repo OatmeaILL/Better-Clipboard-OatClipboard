@@ -60,11 +60,27 @@
             </Grid.RowDefinitions>
 
             <Grid Grid.Row="0" Background="Transparent">
-                <TextBlock x:Name="TitleText" Margin="14,0,80,0" VerticalAlignment="Center"
+                <TextBlock x:Name="TitleText" Margin="14,0,112,0" VerticalAlignment="Center"
                            FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
                             Margin="0,0,6,0">
+                    <Button x:Name="CopyButton" Style="{StaticResource TitleIconButton}"
+                            Click="Copy_Click" ToolTip="复制全文"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Path Data="M 5,8 L 5,19 L 15,19 M 8,5 L 19,5 L 19,16 L 8,16 Z"
+                              Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.4"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              Stroke="{DynamicResource TextSecondaryBrush}" Fill="{x:Null}" />
+                    </Button>
+                    <Button x:Name="SaveButton" Style="{StaticResource TitleIconButton}"
+                            Click="Save_Click" ToolTip="另存为 txt"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Path Data="M 12,4 L 12,15 M 8,11 L 12,15 L 16,11 M 5,19 L 19,19"
+                              Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.4"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              Stroke="{DynamicResource TextSecondaryBrush}" Fill="{x:Null}" />
+                    </Button>
                     <Button x:Name="PinButton" Style="{StaticResource TitleIconButton}"
                             Click="Pin_Click" ToolTip="置顶此窗口"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -97,6 +113,8 @@
             <StackPanel Grid.Row="2" Margin="14,0,14,8">
                 <TextBlock x:Name="ViewerHint" FontSize="10" TextWrapping="Wrap" Visibility="Collapsed"
                            Foreground="{DynamicResource TextTertiaryBrush}" />
+                <TextBlock x:Name="ActionStatus" FontSize="10" Margin="0,4,0,0" Visibility="Collapsed"
+                           Foreground="{DynamicResource AccentBrush}" />
                 <!-- 超大文本先只渲染一批，点这里追加下一批，避免一次排版几秒钟。 -->
                 <Button x:Name="LoadMoreButton" HorizontalAlignment="Left" Margin="0,4,0,0"
                         Click="LoadMore_Click" Visibility="Collapsed" Cursor="Hand"

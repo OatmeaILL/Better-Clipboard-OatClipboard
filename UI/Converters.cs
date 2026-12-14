@@ -2,7 +2,9 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -75,11 +77,14 @@ public sealed class ThumbnailConverter
         {
             if (File.Exists(path))
             {
+                // 用文件流而不是 UriSource：路径里含 '#' 或 '%' 时 Uri 会解析失败（程序可能放在这类目录下）。
+                using var stream = new FileStream(
+                    path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 var bitmap = new BitmapImage();
                 bitmap.BeginInit();
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
                 bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
-                bitmap.UriSource = new Uri(path, UriKind.Absolute);
+                bitmap.StreamSource = stream;
                 bitmap.EndInit();
                 bitmap.Freeze();
                 image = bitmap;
@@ -87,7 +92,7 @@ public sealed class ThumbnailConverter
         }
         catch (Exception ex)
         {
-            Log.Warn($"缩略图加载失败：{path} | {ex.Message}");
+            Log.Warn($"缩略图加载失败：{Path.GetFileName(path)} | {ex.Message}");
         }
 
         if (image is null)
@@ -209,7 +214,15 @@ public sealed class ThumbnailConverter
                     }
                 }
 
-                Load(path);
+                // 走 LoadAsync 的 Loading 去重表，避免与界面绑定同时请求同一张图时重复解码。
+                try
+                {
+                    LoadAsync(path).GetAwaiter().GetResult();
+                }
+                catch
+                {
+                    // 预热失败不影响主流程，界面绑定会按需重试。
+                }
             });
     }
 }
@@ -231,8 +244,60 @@ public sealed class FileIconConverter : IValueConverter
     /// <summary>大图标缓存上限。256×256×32bpp 约 256KB 一张，48 张约 12MB。</summary>
     private const int LargeCacheLimit = 48;
 
-    private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, ImageSource> LargeCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly IconStore SmallIconCache = new(CacheLimit);
+    private static readonly IconStore LargeIconCache = new(LargeCacheLimit);
+
+    /// <summary>路径 → 是否目录的缓存：避免同一条目反复实化时每次都做 Directory.Exists/File.Exists。</summary>
+    private static readonly Dictionary<string, bool> DirectoryKindCache = new(StringComparer.OrdinalIgnoreCase);
+    private const int DirectoryKindCacheLimit = 256;
+
+    /// <summary>按最近使用淘汰的图标缓存，容量满时淘汰最旧的一项而不是整表清空。</summary>
+    private sealed class IconStore
+    {
+        private readonly Dictionary<string, LinkedListNode<(string Key, ImageSource Image)>> _map =
+            new(StringComparer.OrdinalIgnoreCase);
+        private readonly LinkedList<(string Key, ImageSource Image)> _recency = new();
+        private readonly int _limit;
+
+        public IconStore(int limit) => _limit = limit;
+
+        public bool TryGet(string key, out ImageSource image)
+        {
+            lock (_map)
+            {
+                if (_map.TryGetValue(key, out var node))
+                {
+                    _recency.Remove(node);
+                    _recency.AddLast(node);
+                    image = node.Value.Image;
+                    return true;
+                }
+            }
+
+            image = null!;
+            return false;
+        }
+
+        public void Set(string key, ImageSource image)
+        {
+            lock (_map)
+            {
+                if (_map.TryGetValue(key, out var existing))
+                {
+                    _recency.Remove(existing);
+                    _map.Remove(key);
+                }
+
+                var node = _recency.AddLast((key, image));
+                _map[key] = node;
+                while (_map.Count > _limit && _recency.First is { } oldest)
+                {
+                    _recency.RemoveFirst();
+                    _map.Remove(oldest.Value.Key);
+                }
+            }
+        }
+    }
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
@@ -254,16 +319,35 @@ public sealed class FileIconConverter : IValueConverter
         // 必须在查缓存之前确定类型：带点号的文件夹（如 v1.0）扩展名是".0"，
         // 若先按扩展名命中文件图标，就会把文件夹画成文件。
         // 没有扩展名时只有"确实不存在"才当文件夹，避免无扩展名的文件显示成文件夹。
-        var isDirectory = knownIsDirectory ??
-                          (Directory.Exists(path) || (string.IsNullOrEmpty(extension) && !File.Exists(path)));
+        bool isDirectory;
+        if (knownIsDirectory.HasValue)
+        {
+            isDirectory = knownIsDirectory.Value;
+        }
+        else
+        {
+            // 按路径缓存判断结果，避免同一卡片反复实化、或滚动来回时每次都做磁盘探测。
+            lock (DirectoryKindCache)
+            {
+                if (!DirectoryKindCache.TryGetValue(path, out isDirectory))
+                {
+                    isDirectory = Directory.Exists(path) ||
+                                  (string.IsNullOrEmpty(extension) && !File.Exists(path));
+                    if (DirectoryKindCache.Count >= DirectoryKindCacheLimit)
+                    {
+                        DirectoryKindCache.Clear();
+                    }
+
+                    DirectoryKindCache[path] = isDirectory;
+                }
+            }
+        }
+
         var key = isDirectory ? DirectoryKey : extension;
 
-        lock (Cache)
+        if (SmallIconCache.TryGet(key, out var cached))
         {
-            if (Cache.TryGetValue(key, out var cached))
-            {
-                return cached;
-            }
+            return cached;
         }
 
         ImageSource? icon = null;
@@ -292,17 +376,9 @@ public sealed class FileIconConverter : IValueConverter
             }
         }
 
-        lock (Cache)
+        if (icon is not null)
         {
-            if (Cache.Count >= CacheLimit)
-            {
-                Cache.Clear();
-            }
-
-            if (icon is not null)
-            {
-                Cache[key] = icon;
-            }
+            SmallIconCache.Set(key, icon);
         }
 
         return icon;
@@ -315,12 +391,9 @@ public sealed class FileIconConverter : IValueConverter
     /// </summary>
     public static ImageSource? GetLargeIcon(string path, bool? knownIsDirectory)
     {
-        lock (LargeCache)
+        if (LargeIconCache.TryGet(path, out var cached))
         {
-            if (LargeCache.TryGetValue(path, out var cached))
-            {
-                return cached;
-            }
+            return cached;
         }
 
         ImageSource? large = null;
@@ -358,16 +431,7 @@ public sealed class FileIconConverter : IValueConverter
             return GetIcon(path, knownIsDirectory);
         }
 
-        lock (LargeCache)
-        {
-            if (LargeCache.Count >= LargeCacheLimit)
-            {
-                LargeCache.Clear();
-            }
-
-            LargeCache[path] = large;
-        }
-
+        LargeIconCache.Set(path, large);
         return large;
     }
 
@@ -488,4 +552,77 @@ public sealed class StringEmptyToVisibilityConverter : IValueConverter
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
+}
+
+/// <summary>
+/// 卡片标题 / 副标题的搜索命中高亮：按 Query 把所有命中片段用强调底色标出。
+/// 用附加属性驱动，只在可见卡片上构建 Inlines，不影响折叠日期（容器未实化）。
+/// </summary>
+public static class SearchHighlight
+{
+    public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(
+        "Text", typeof(string), typeof(SearchHighlight), new PropertyMetadata(null, OnChanged));
+
+    public static readonly DependencyProperty QueryProperty = DependencyProperty.RegisterAttached(
+        "Query", typeof(string), typeof(SearchHighlight), new PropertyMetadata(null, OnChanged));
+
+    public static string GetText(DependencyObject element) => (string?)element.GetValue(TextProperty) ?? string.Empty;
+
+    public static void SetText(DependencyObject element, string? value) => element.SetValue(TextProperty, value);
+
+    public static string GetQuery(DependencyObject element) => (string?)element.GetValue(QueryProperty) ?? string.Empty;
+
+    public static void SetQuery(DependencyObject element, string? value) => element.SetValue(QueryProperty, value);
+
+    private static void OnChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is TextBlock block)
+        {
+            Rebuild(block);
+        }
+    }
+
+    private static void Rebuild(TextBlock block)
+    {
+        var text = GetText(block);
+        var query = GetQuery(block);
+        block.Inlines.Clear();
+
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(query))
+        {
+            block.Inlines.Add(new Run(text));
+            return;
+        }
+
+        var index = 0;
+        while (index < text.Length)
+        {
+            var hit = text.IndexOf(query, index, StringComparison.OrdinalIgnoreCase);
+            if (hit < 0)
+            {
+                break;
+            }
+
+            if (hit > index)
+            {
+                block.Inlines.Add(new Run(text[index..hit]));
+            }
+
+            var highlighted = new Run(text.Substring(hit, query.Length));
+            highlighted.SetResourceReference(TextElement.BackgroundProperty, "SearchHighlightBrush");
+            highlighted.SetResourceReference(TextElement.ForegroundProperty, "SearchHighlightForegroundBrush");
+            block.Inlines.Add(highlighted);
+            index = hit + query.Length;
+        }
+
+        if (index < text.Length)
+        {
+            block.Inlines.Add(new Run(text[index..]));
+        }
+    }
 }

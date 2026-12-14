@@ -199,6 +199,36 @@ internal static class ScreenPlacement
         SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
     }
 
+    /// <summary>
+    /// 光标所在显示器工作区的高度（DIP）。多屏高度 / DPI 可能不同，
+    /// 面板高度必须按光标所在屏换算，不能用主屏的 WorkArea。
+    /// </summary>
+    public static double GetCursorWorkAreaHeightDip()
+    {
+        if (!GetCursorPos(out var cursor) || !TryGetWorkArea(cursor.X, cursor.Y, out var work))
+        {
+            return 0;
+        }
+
+        var dpiY = 96u;
+        try
+        {
+            var monitor = MonitorFromPoint(cursor, MonitorDefaultToNearest);
+            if (monitor != IntPtr.Zero &&
+                GetDpiForMonitor(monitor, 0, out _, out var y) == 0 &&
+                y > 0)
+            {
+                dpiY = y;
+            }
+        }
+        catch
+        {
+            // 老系统没有 shcore 的 GetDpiForMonitor，按 96 DPI 处理。
+        }
+
+        return work.Height * 96.0 / dpiY;
+    }
+
     private static bool TryGetWorkArea(int x, int y, out PixelRect work)
     {
         work = default;
@@ -227,6 +257,9 @@ internal static class ScreenPlacement
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out PixelRect rect);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(

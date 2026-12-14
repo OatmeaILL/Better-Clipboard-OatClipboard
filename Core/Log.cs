@@ -10,6 +10,8 @@ internal static class Log
 {
     private const long MaxBytes = 2 * 1024 * 1024;
     private static readonly object Gate = new();
+    private static bool _initialized;
+    private static long _size;
 
     public static void Info(string message) => Write("INFO", message);
 
@@ -26,28 +28,49 @@ internal static class Log
         {
             lock (Gate)
             {
-                AppPaths.EnsureDirectories();
-                Rotate();
-                File.AppendAllText(
-                    AppPaths.LogPath,
-                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}{Environment.NewLine}");
+                EnsureInitialized();
+
+                var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}{Environment.NewLine}";
+                var bytes = System.Text.Encoding.UTF8.GetByteCount(line);
+                if (_size + bytes > MaxBytes)
+                {
+                    Rotate();
+                }
+
+                File.AppendAllText(AppPaths.LogPath, line);
+                _size += bytes;
             }
         }
         catch
         {
             // 日志不可用时保持静默，避免因日志把主流程带崩。
+            _initialized = false;
         }
+    }
+
+    private static void EnsureInitialized()
+    {
+        if (_initialized)
+        {
+            return;
+        }
+
+        AppPaths.EnsureDirectories();
+        var info = new FileInfo(AppPaths.LogPath);
+        _size = info.Exists ? info.Length : 0;
+        _initialized = true;
     }
 
     private static void Rotate()
     {
-        var info = new FileInfo(AppPaths.LogPath);
-        if (!info.Exists || info.Length < MaxBytes)
+        if (!File.Exists(AppPaths.LogPath))
         {
+            _size = 0;
             return;
         }
 
         var archive = AppPaths.LogPath + ".1";
         File.Move(AppPaths.LogPath, archive, true);
+        _size = 0;
     }
 }

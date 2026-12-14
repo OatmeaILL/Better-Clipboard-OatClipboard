@@ -108,7 +108,7 @@ internal static class SafeFile
             }
 
             File.Copy(blobFullPath, target, true);
-            Log.Info($"图片已另存为：{target}");
+            Log.Info("图片已另存");
             return true;
         }
         catch (Exception ex)
@@ -155,7 +155,7 @@ internal static class SafeFile
                 if (string.IsNullOrEmpty(name))
                 {
                     failed++;
-                    Log.Warn($"另存文件跳过：源路径没有文件名 | {source}");
+                    Log.Warn("另存文件跳过：源路径没有文件名");
                     continue;
                 }
 
@@ -166,11 +166,11 @@ internal static class SafeFile
             catch (Exception ex)
             {
                 failed++;
-                Log.Error($"另存文件失败：{source}", ex);
+                Log.Error("另存文件失败", ex);
             }
         }
 
-        Log.Info($"文件另存完成：成功 {copied} 项，失败 {failed} 项，目标 {targetDirectory}");
+        Log.Info($"文件另存完成：成功 {copied} 项，失败 {failed} 项");
         return (copied, failed);
     }
 

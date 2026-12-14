@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using OatClipboard.Core;
@@ -110,7 +111,7 @@ public partial class MainWindow
                 return true;
             }
 
-            var hit = MatchSearch(entry, query);
+            var hit = MatchSearch(entry, query, _store.Settings.SearchTitleOnly);
             if (!hit.Match)
             {
                 return false;
@@ -388,6 +389,52 @@ public partial class MainWindow
         }
 
         e.Handled = true;
+    }
+
+    /// <summary>日期标题右键：快速折叠全部 / 只展开今天 / 展开最近 7 天 / 全部展开。</summary>
+    private void DayHeader_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not FrameworkElement target || !IsGrouped)
+        {
+            return;
+        }
+
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("ContextMenuStyle"),
+            PlacementTarget = target,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Mouse
+        };
+
+        menu.Items.Add(CreateMenuItem(L10n.T("day.collapseAll"), () => ApplyDayState(_ => false)));
+        menu.Items.Add(CreateMenuItem(L10n.T("day.onlyToday"), () => ApplyDayState(date => date == DateTime.Today)));
+        menu.Items.Add(CreateMenuItem(L10n.T("day.expand7"), () =>
+        {
+            var cutoff = DateTime.Today.AddDays(-6);
+            ApplyDayState(date => date >= cutoff);
+        }));
+        menu.Items.Add(CreateMenuItem(L10n.T("day.expandAll"), () => ApplyDayState(_ => true)));
+        menu.IsOpen = true;
+    }
+
+    /// <summary>按谓词批量设置已知日期的展开状态并重排（保持列表顶部）。</summary>
+    private void ApplyDayState(Func<DateTime, bool> predicate)
+    {
+        if (!IsGrouped)
+        {
+            return;
+        }
+
+        foreach (var date in _dayCounts.Keys)
+        {
+            _dayStates[date] = predicate(date);
+        }
+
+        PersistDayStates();
+        RebuildList(resetScroll: true);
+        FadeListIn();
+        RefreshFileStatesInBackground();
     }
 
     /// <summary>

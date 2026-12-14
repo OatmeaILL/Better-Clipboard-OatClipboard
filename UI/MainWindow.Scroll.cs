@@ -194,12 +194,7 @@ public partial class MainWindow
             }
         }
 
-        if (paths.Count == 0)
-        {
-            return;
-        }
-
-        _ = Task.Run(() => ThumbnailConverter.Prewarm(paths));
+        QueuePrewarm(paths);
     }
 
     private void StartScrollAnimation()

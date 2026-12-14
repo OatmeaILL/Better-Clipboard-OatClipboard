@@ -137,13 +137,13 @@ internal static class InputSender
     /// 激活目标窗口并粘贴一次。焦点切换有延迟，轮询等待而不是盲等。
     /// 主面板和展开文件窗共用这一套，避免两处逻辑各写一份。
     /// </summary>
-    public static bool PasteInto(IntPtr target, string label)
+    public static bool PasteInto(IntPtr target, string logTag)
     {
         try
         {
             if (!Activate(target))
             {
-                Log.Warn($"自动粘贴跳过，无法激活目标窗口：{label}");
+                Log.Warn($"自动粘贴跳过，无法激活目标窗口：{logTag}");
                 return false;
             }
 
@@ -155,18 +155,18 @@ internal static class InputSender
                     Thread.Sleep(20);
                     if (SendPaste())
                     {
-                        Log.Info($"已自动粘贴：{label}");
+                        Log.Info($"已自动粘贴：{logTag}");
                         return true;
                     }
 
-                    Log.Warn($"自动粘贴失败，按键未发送：{label}");
+                    Log.Warn($"自动粘贴失败，按键未发送：{logTag}");
                     return false;
                 }
 
                 Thread.Sleep(15);
             }
 
-            Log.Warn($"自动粘贴跳过，目标窗口未取得焦点：{label}");
+            Log.Warn($"自动粘贴跳过，目标窗口未取得焦点：{logTag}");
             return false;
         }
         catch (Exception ex)

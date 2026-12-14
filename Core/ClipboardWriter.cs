@@ -21,6 +21,54 @@ internal static class ClipboardWriter
     public static bool PutPlainText(ClipboardEntry entry, out string message) => PutCore(entry, true, out message);
 
     /// <summary>
+    /// 写回剪贴板的异步版本。图片条目把读盘与 PNG 解码放到后台线程，
+    /// 界面线程只负责最后的 SetDataObject，避免点击粘贴时卡主线程。
+    /// 必须在 UI 线程调用。
+    /// </summary>
+    public static async Task<(bool Ok, string Message)> PutAsync(ClipboardEntry entry, bool plainOnly = false)
+    {
+        if (entry.Kind != EntryKind.Image || plainOnly)
+        {
+            return (PutCore(entry, plainOnly, out var syncMessage), syncMessage);
+        }
+
+        if (entry.BlobFullPath is not { } blob || !File.Exists(blob))
+        {
+            return (false, L10n.T("clip.imageLost"));
+        }
+
+        byte[] bytes;
+        BitmapSource bitmap;
+        try
+        {
+            (bytes, bitmap) = await Task.Run(() =>
+            {
+                var fileBytes = File.ReadAllBytes(blob);
+                return (fileBytes, DecodePng(fileBytes));
+            }).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("读取图片缓存失败", ex);
+            return (false, L10n.T("clip.writeFailed") + ex.Message);
+        }
+
+        try
+        {
+            var data = new DataObject();
+            data.SetData(DataFormats.Bitmap, bitmap);
+            data.SetData(PngFormat, new MemoryStream(bytes));
+            Clipboard.SetDataObject(data, true);
+            return (true, L10n.T("clip.copied"));
+        }
+        catch (Exception ex)
+        {
+            Log.Error("写入剪切板失败", ex);
+            return (false, L10n.T("clip.writeFailed") + ex.Message);
+        }
+    }
+
+    /// <summary>
     /// 构造拖放用的数据对象，不写剪贴板。条目没有可用内容时返回 null。
     /// 拖到资源管理器就是复制文件，拖到聊天软件就是附件，和我们主动粘贴走的是同一套数据。
     /// </summary>
@@ -49,7 +97,8 @@ internal static class ClipboardWriter
 
         try
         {
-            var directory = Path.Combine(Path.GetTempPath(), "OatClipboard");
+            // 程序数据统一放运行目录下的 data\，不写系统临时目录（C 盘）。
+            var directory = AppPaths.DragDir;
             Directory.CreateDirectory(directory);
             var target = Path.Combine(directory, entry.Id + ".png");
             File.Copy(blob, target, true);

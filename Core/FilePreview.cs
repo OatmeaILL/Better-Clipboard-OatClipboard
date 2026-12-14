@@ -47,7 +47,8 @@ internal static class FilePreview
         }
         catch (Exception ex)
         {
-            Log.Warn($"生成文件预览失败：{sourcePath} | {ex.GetType().Name}: {ex.Message}");
+            // 日志不写用户文件路径，只留异常类型与消息。
+            Log.Warn($"生成文件预览失败：{ex.GetType().Name}: {ex.Message}");
             return false;
         }
     }

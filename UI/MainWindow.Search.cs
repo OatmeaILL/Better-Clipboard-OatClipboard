@@ -23,12 +23,17 @@ public partial class MainWindow
     private readonly record struct SearchHit(bool Match, string? Snippet);
 
     /// <summary>匹配标题、副标题、正文和文件路径，并在命中深处时给出一小段上下文。</summary>
-    private static SearchHit MatchSearch(ClipboardEntry entry, string query)
+    private static SearchHit MatchSearch(ClipboardEntry entry, string query, bool titleOnly)
     {
         if (entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             entry.Subtitle.Contains(query, StringComparison.OrdinalIgnoreCase))
         {
             return new SearchHit(true, null);
+        }
+
+        if (titleOnly)
+        {
+            return new SearchHit(false, null);
         }
 
         if (entry.Text is { Length: <= SearchTextLimit } text)
@@ -206,6 +211,7 @@ public partial class MainWindow
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         _searchText = SearchBox.Text;
+        SearchQuery = _searchText.Trim();
         ClearSearchButton.Visibility = string.IsNullOrEmpty(_searchText) ? Visibility.Collapsed : Visibility.Visible;
 
         if (string.IsNullOrEmpty(_searchText))
@@ -258,8 +264,7 @@ public partial class MainWindow
     {
         var generation = ++_searchGeneration;
         var snapshot = _store.Entries.ToArray();
-        var filter = _kindFilter;
-        var trashView = filter == "trash";
+        var titleOnly = _store.Settings.SearchTitleOnly;
 
         // 标题/副标题的懒解析缓存不是线程安全的，先在界面线程解析完，后台只读。
         foreach (var entry in snapshot)
@@ -275,15 +280,12 @@ public partial class MainWindow
             Dictionary<ClipboardEntry, string?> hits;
             try
             {
+                // 命中集合不按页签 / 回收站裁剪：切换页签时只在显示层过滤，
+                // 否则从"文本"或"回收站"搜完切到其它页签会漏掉命中。
                 hits = new Dictionary<ClipboardEntry, string?>(snapshot.Length);
                 foreach (var entry in snapshot)
                 {
-                    if (!PassesFilter(entry, filter, trashView))
-                    {
-                        continue;
-                    }
-
-                    var hit = MatchSearch(entry, query);
+                    var hit = MatchSearch(entry, query, titleOnly);
                     if (hit.Match)
                     {
                         hits[entry] = hit.Snippet;
@@ -325,6 +327,15 @@ public partial class MainWindow
     {
         SearchBox.Text = string.Empty;
         SearchBox.Focus();
+    }
+
+    /// <summary>设置里的搜索范围变化后由 App 调用：重新执行当前搜索。</summary>
+    public void RefreshSearch()
+    {
+        if (!string.IsNullOrWhiteSpace(_searchText))
+        {
+            ApplySearch();
+        }
     }
 
 }

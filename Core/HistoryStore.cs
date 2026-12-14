@@ -29,11 +29,18 @@ public sealed class HistoryStore
     private const int LargeRtfThreshold = 512 * 1024;
 
     private readonly ObservableCollection<ClipboardEntry> _entries = new();
+
+    /// <summary>哈希索引，键是“类型族:哈希”。类型族隔离文本 / 图片 / 文件，避免不同类别同哈希误合并。</summary>
+    private readonly Dictionary<string, ClipboardEntry> _byHash = new(StringComparer.Ordinal);
+
     private readonly DispatcherTimer _saveTimer;
     private readonly DispatcherTimer _retentionTimer;
     private readonly object _writeLock = new();
 
     private bool _dirty;
+
+    /// <summary>上一次自动备份索引的时间（UTC），只在写盘锁内访问。</summary>
+    private DateTime _lastBackupUtc = DateTime.MinValue;
 
     /// <summary>
     /// 只有真正 Load 过历史才允许写盘。没有这条保护，任何只构造了 HistoryStore
@@ -45,7 +52,7 @@ public sealed class HistoryStore
     private int _writtenGeneration;
 
     /// <summary>上一次写盘是否还没结束。用来避免连续复制时并发序列化多份全量索引。</summary>
-    private bool _writing;
+    private volatile bool _writing;
 
     public HistoryStore(AppSettings settings)
     {
@@ -127,10 +134,18 @@ public sealed class HistoryStore
         List<ClipboardEntry>? list;
         try
         {
-            var json = useCompressed
-                ? ReadCompressedIndex()
-                : File.ReadAllText(AppPaths.IndexPath);
-            list = JsonSerializer.Deserialize<List<ClipboardEntry>>(json, JsonOptions.Value);
+            // 直接从压缩流反序列化，不再先把整份索引读成字符串（大历史时省掉一份几十 MB 的临时内存）。
+            if (useCompressed)
+            {
+                using var file = File.OpenRead(AppPaths.CompressedIndexPath);
+                using var gzip = new GZipStream(file, CompressionMode.Decompress);
+                list = JsonSerializer.Deserialize<List<ClipboardEntry>>(gzip, JsonOptions.Value);
+            }
+            else
+            {
+                using var stream = File.OpenRead(AppPaths.IndexPath);
+                list = JsonSerializer.Deserialize<List<ClipboardEntry>>(stream, JsonOptions.Value);
+            }
         }
         catch (Exception ex)
         {
@@ -149,6 +164,7 @@ public sealed class HistoryStore
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var skipped = 0;
+            _byHash.Clear();
             foreach (var entry in list)
             {
                 if (!IsValid(entry) || !seen.Add(entry.Id))
@@ -157,7 +173,7 @@ public sealed class HistoryStore
                     continue;
                 }
 
-                _entries.Add(entry);
+                AddEntry(entry);
             }
 
             if (skipped > 0)
@@ -231,27 +247,80 @@ public sealed class HistoryStore
         }
     }
 
-    private static string ReadCompressedIndex()
+    /// <summary>哈希按条目类型族隔离：文本/富文本、图片、文件各查各的，避免跨类同哈希误命中。</summary>
+    private static int HashFamily(EntryKind kind) => kind switch
     {
-        using var file = File.OpenRead(AppPaths.CompressedIndexPath);
-        using var gzip = new GZipStream(file, CompressionMode.Decompress);
-        using var reader = new StreamReader(gzip, Encoding.UTF8);
-        return reader.ReadToEnd();
+        EntryKind.Text or EntryKind.RichText => 0,
+        EntryKind.Image => 1,
+        _ => 2
+    };
+
+    private static string HashKey(EntryKind kind, string hash) => $"{(char)('0' + HashFamily(kind))}:{hash}";
+
+    private void IndexEntry(ClipboardEntry entry)
+    {
+        var key = HashKey(entry.Kind, entry.Hash);
+        if (!_byHash.ContainsKey(key))
+        {
+            _byHash[key] = entry;
+        }
     }
 
+    private void AddEntry(ClipboardEntry entry)
+    {
+        _entries.Add(entry);
+        IndexEntry(entry);
+    }
+
+    private void InsertEntry(int index, ClipboardEntry entry)
+    {
+        _entries.Insert(index, entry);
+        IndexEntry(entry);
+    }
+
+    private bool RemoveEntry(ClipboardEntry entry)
+    {
+        if (!_entries.Remove(entry))
+        {
+            return false;
+        }
+
+        var key = HashKey(entry.Kind, entry.Hash);
+        if (_byHash.TryGetValue(key, out var indexed) && ReferenceEquals(indexed, entry))
+        {
+            _byHash.Remove(key);
+        }
+
+        return true;
+    }
+
+    /// <summary>不带类型信息的旧入口：按文本→图片→文件的顺序查，兼容已有调用。</summary>
     public ClipboardEntry? FindByHash(string hash) =>
-        string.IsNullOrEmpty(hash) ? null : _entries.FirstOrDefault(entry => entry.Hash == hash);
+        string.IsNullOrEmpty(hash)
+            ? null
+            : _byHash.TryGetValue("0:" + hash, out var entry) || 
+              _byHash.TryGetValue("1:" + hash, out entry) ||
+              _byHash.TryGetValue("2:" + hash, out entry)
+                ? entry
+                : null;
+
+    public ClipboardEntry? FindByHash(string hash, EntryKind kind) =>
+        string.IsNullOrEmpty(hash)
+            ? null
+            : _byHash.TryGetValue(HashKey(kind, hash), out var entry)
+                ? entry
+                : null;
 
     public ClipboardEntry AddOrBump(ClipboardEntry entry)
     {
-        var existing = FindByHash(entry.Hash);
+        var existing = FindByHash(entry.Hash, entry.Kind);
         if (existing is not null)
         {
             Bump(existing);
             return existing;
         }
 
-        _entries.Insert(FindInsertIndex(entry), entry);
+        InsertEntry(FindInsertIndex(entry), entry);
         MarkDirty();
         Evict();
         return entry;
@@ -272,13 +341,13 @@ public sealed class HistoryStore
             entry.DeletedUtc = null;
         }
 
-        if (!_entries.Remove(entry))
+        if (!RemoveEntry(entry))
         {
             return;
         }
 
         entry.CreatedUtc = DateTime.UtcNow;
-        _entries.Insert(FindInsertIndex(entry), entry);
+        InsertEntry(FindInsertIndex(entry), entry);
         MarkDirty();
         EntryStateChanged?.Invoke();
     }
@@ -286,10 +355,127 @@ public sealed class HistoryStore
     public void TogglePin(ClipboardEntry entry)
     {
         entry.IsPinned = !entry.IsPinned;
-        _entries.Remove(entry);
-        _entries.Insert(FindInsertIndex(entry), entry);
+        RemoveEntry(entry);
+        InsertEntry(FindInsertIndex(entry), entry);
         MarkDirty();
         Log.Info(entry.IsPinned ? $"已置顶：{entry.LogTag}" : $"已取消置顶：{entry.LogTag}");
+    }
+
+    /// <summary>批量设置置顶状态，返回实际变更的条数。</summary>
+    public int SetPinned(IReadOnlyCollection<ClipboardEntry> entries, bool pinned)
+    {
+        var changed = 0;
+        var seen = new HashSet<ClipboardEntry>();
+        foreach (var entry in entries)
+        {
+            if (!seen.Add(entry) || entry.IsPinned == pinned)
+            {
+                continue;
+            }
+
+            entry.IsPinned = pinned;
+            RemoveEntry(entry);
+            InsertEntry(FindInsertIndex(entry), entry);
+            changed++;
+        }
+
+        if (changed > 0)
+        {
+            MarkDirty();
+            Log.Info(pinned ? $"已批量置顶 {changed} 条" : $"已批量取消置顶 {changed} 条");
+        }
+
+        return changed;
+    }
+
+    /// <summary>批量移入回收站，只触发一次状态事件与一次淘汰检查。</summary>
+    public int RemoveMany(IReadOnlyCollection<ClipboardEntry> entries)
+    {
+        if (!_loaded)
+        {
+            return 0;
+        }
+
+        var victims = new List<ClipboardEntry>();
+        var seen = new HashSet<ClipboardEntry>();
+        foreach (var entry in entries)
+        {
+            if (entry.IsDeleted || !seen.Add(entry))
+            {
+                continue;
+            }
+
+            victims.Add(entry);
+        }
+
+        if (victims.Count == 0)
+        {
+            return 0;
+        }
+
+        var now = DateTime.UtcNow;
+        foreach (var victim in victims)
+        {
+            victim.DeletedUtc = now;
+            victim.IsDeleted = true;
+        }
+
+        MarkDirty();
+        Log.Info($"已批量移入回收站 {victims.Count} 条");
+        EntryStateChanged?.Invoke();
+        Evict();
+        return victims.Count;
+    }
+
+    /// <summary>彻底删除回收站中的多条记录（含缓存）。只处理已删除条目。</summary>
+    public int PurgeMany(IReadOnlyCollection<ClipboardEntry> entries)
+    {
+        var removed = 0;
+        var seen = new HashSet<ClipboardEntry>();
+        foreach (var entry in entries)
+        {
+            if (!entry.IsDeleted || !seen.Add(entry))
+            {
+                continue;
+            }
+
+            if (!RemoveEntry(entry))
+            {
+                continue;
+            }
+
+            DeleteEntryBlobs(entry);
+            removed++;
+        }
+
+        if (removed > 0)
+        {
+            MarkDirty();
+            Log.Info($"已批量彻底删除 {removed} 条");
+        }
+
+        return removed;
+    }
+
+    /// <summary>设置或清除条目备注；备注作为显示标题参与搜索。</summary>
+    public bool SetNote(ClipboardEntry entry, string? note)
+    {
+        if (!_loaded)
+        {
+            return false;
+        }
+
+        var normalized = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        if (string.Equals(entry.Note, normalized, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        entry.Note = normalized;
+        MarkDirty();
+        EntryStateChanged?.Invoke();
+        Log.Info(normalized is null ? $"已清除备注：{entry.LogTag}" : $"已设置备注：{entry.LogTag}");
+        return true;
     }
 
     /// <summary>删除一条记录：移入回收站，缓存保留，可以恢复。</summary>
@@ -319,11 +505,20 @@ public sealed class HistoryStore
         var left = entry.RemoveFiles(paths);
         if (left == 0)
         {
+            // 文件已全部移除，预览缩略图也不再对应任何内容：清掉引用与本程序缓存。
+            if (entry.Preview is { } oldPreview)
+            {
+                SafeFile.DeleteOwned(AppPaths.ThumbsDir, oldPreview);
+            }
+
+            entry.SetPreview(null);
             MarkDeleted(entry);
             Log.Info($"记录中的文件已全部移除，整条移入回收站：{entry.LogTag}");
         }
         else
         {
+            // 缩略图可能来自被移除的那个文件，清掉失效预览，避免卡片继续显示已移除的内容。
+            entry.SetPreview(null);
             MarkDirty();
             EntryStateChanged?.Invoke();
             Log.Info($"已从记录中移除 {paths.Count} 项，剩余 {left} 项");
@@ -343,17 +538,36 @@ public sealed class HistoryStore
         entry.IsDeleted = false;
         entry.DeletedUtc = null;
         entry.CreatedUtc = DateTime.UtcNow;
-        _entries.Remove(entry);
-        _entries.Insert(FindInsertIndex(entry), entry);
+        RemoveEntry(entry);
+        InsertEntry(FindInsertIndex(entry), entry);
         MarkDirty();
         Log.Info($"已恢复：{entry.LogTag}");
         EntryStateChanged?.Invoke();
     }
 
+    /// <summary>批量恢复回收站条目，返回恢复的条数。</summary>
+    public int RestoreMany(IReadOnlyCollection<ClipboardEntry> entries)
+    {
+        var restored = 0;
+        var seen = new HashSet<ClipboardEntry>();
+        foreach (var entry in entries)
+        {
+            if (!entry.IsDeleted || !seen.Add(entry))
+            {
+                continue;
+            }
+
+            Restore(entry);
+            restored++;
+        }
+
+        return restored;
+    }
+
     /// <summary>彻底删除一条记录（连缓存一起删）。只在回收站里对已删除条目调用。</summary>
     public void Purge(ClipboardEntry entry)
     {
-        if (!_entries.Remove(entry))
+        if (!RemoveEntry(entry))
         {
             return;
         }
@@ -369,7 +583,7 @@ public sealed class HistoryStore
         var victims = _entries.Where(entry => entry.IsDeleted).ToList();
         foreach (var victim in victims)
         {
-            _entries.Remove(victim);
+            RemoveEntry(victim);
             DeleteEntryBlobs(victim);
         }
 
@@ -532,7 +746,7 @@ public sealed class HistoryStore
 
         foreach (var victim in victims)
         {
-            _entries.Remove(victim);
+            RemoveEntry(victim);
             DeleteEntryBlobs(victim);
         }
 
@@ -568,9 +782,11 @@ public sealed class HistoryStore
             .ToList();
 
         _entries.Clear();
+        _byHash.Clear();
         foreach (var entry in ordered)
         {
             _entries.Add(entry);
+            IndexEntry(entry);
         }
     }
 
@@ -601,25 +817,20 @@ public sealed class HistoryStore
 
     private void Evict()
     {
-        // 三个上限都在循环条件里判断。先各算一次并随淘汰同步递减：
-        // 否则每删一条就把全表重扫一遍，历史接近上限时是 O(n²)。
+        // 先把三类候选各排一次序，循环里只按顺序消费：
+        // 原来每淘汰一条都重新 Where+OrderBy 全表，清空大量历史时是 O(k·n log n)。
         var active = ActiveCount;
         var deleted = DeletedCount;
         var blobBytes = TotalBlobBytes();
 
         // 1. 回收站超限：彻底删除最旧的，缓存一并释放。
-        while (deleted > TrashLimit)
+        var deletedByTime = _entries
+            .Where(entry => entry.IsDeleted)
+            .OrderBy(entry => entry.DeletedUtc)
+            .ToList();
+        for (var index = 0; index < deletedByTime.Count && deleted > TrashLimit; index++)
         {
-            var victim = _entries
-                .Where(entry => entry.IsDeleted)
-                .OrderBy(entry => entry.DeletedUtc)
-                .FirstOrDefault();
-
-            if (victim is null)
-            {
-                break;
-            }
-
+            var victim = deletedByTime[index];
             Purge(victim);
             deleted--;
             if (victim.Kind == EntryKind.Image && victim.Blob is not null)
@@ -629,45 +840,52 @@ public sealed class HistoryStore
         }
 
         // 2. 活跃条目超限：最旧的未置顶条目移入回收站，置顶条目永不淘汰。
-        while (active > Settings.MaxEntries)
+        var unpinnedByTime = _entries
+            .Where(entry => !entry.IsDeleted && !entry.IsPinned)
+            .OrderBy(entry => entry.CreatedUtc)
+            .ToList();
+        for (var index = 0; index < unpinnedByTime.Count && active > Settings.MaxEntries; index++)
         {
-            var victim = _entries
-                .Where(entry => !entry.IsDeleted && !entry.IsPinned)
-                .OrderBy(entry => entry.CreatedUtc)
-                .FirstOrDefault();
-
-            if (victim is null)
-            {
-                // 全部置顶时宁可超出上限，也不丢用户明确保留的内容。
-                break;
-            }
-
+            var victim = unpinnedByTime[index];
             MarkDeleted(victim);
             active--;
             deleted++;
             Log.Info($"超出容量上限，已移入回收站：{victim.LogTag}");
         }
 
-        // 3. 缓存超限：先清回收站的图片，再清最旧的未置顶图片。
+        // 3. 缓存超限：先清回收站的图片，再清最旧的未置顶（活跃）图片。
         // 只有自带缓存文件的位图条目才占空间，图片文件条目只存路径，不参与清理。
+        var deletedImages = _entries
+            .Where(entry => entry.IsDeleted && entry.Kind == EntryKind.Image && entry.Blob is not null)
+            .OrderBy(entry => entry.DeletedUtc)
+            .ToList();
+        var activeImages = _entries
+            .Where(entry => !entry.IsDeleted && !entry.IsPinned && entry.Kind == EntryKind.Image && entry.Blob is not null)
+            .OrderBy(entry => entry.CreatedUtc)
+            .ToList();
+        var deletedCursor = 0;
+        var activeCursor = 0;
         while (blobBytes > Settings.MaxBlobBytes)
         {
-            var victim = _entries
-                .Where(entry => entry.IsDeleted && entry.Kind == EntryKind.Image && entry.Blob is not null)
-                .OrderBy(entry => entry.DeletedUtc)
-                .FirstOrDefault()
-                ?? _entries
-                    .Where(entry => !entry.IsPinned && entry.Kind == EntryKind.Image && entry.Blob is not null)
-                    .OrderBy(entry => entry.CreatedUtc)
-                    .FirstOrDefault();
+            ClipboardEntry? victim;
+            var fromDeleted = false;
 
-            if (victim is null)
+            if (deletedCursor < deletedImages.Count)
+            {
+                victim = deletedImages[deletedCursor++];
+                fromDeleted = true;
+            }
+            else if (activeCursor < activeImages.Count)
+            {
+                victim = activeImages[activeCursor++];
+            }
+            else
             {
                 break;
             }
 
             Purge(victim);
-            if (victim.IsDeleted)
+            if (fromDeleted)
             {
                 deleted--;
             }
@@ -680,6 +898,9 @@ public sealed class HistoryStore
             Log.Info($"图片缓存超出上限，已彻底删除：{victim.LogTag}");
         }
     }
+
+    /// <summary>在界面线程拍一份条目快照，供后台导出等操作安全遍历。</summary>
+    public ClipboardEntry[] SnapshotEntries() => _entries.ToArray();
 
     /// <summary>缓存占用只统计自带缓存文件的位图条目，回收站里的同样算。</summary>
     private long TotalBlobBytes() =>
@@ -796,16 +1017,16 @@ public sealed class HistoryStore
                 }
 
                 AppPaths.EnsureDirectories();
-                var json = JsonSerializer.Serialize(snapshot, JsonOptions.Value);
                 var temp = AppPaths.CompressedIndexPath + ".tmp";
 
-                // 索引是本地文件，体积不敏感；Fastest 比 Optimal 省一大截 CPU，
-                // 连续复制时不会因为压缩把界面线程的后台 CPU 顶满。
+                // 直接由 Utf8JsonWriter 写入 gzip：不再先生成整份 UTF-16 JSON 字符串
+                // （大文本历史时那份字符串就是几十上百 MB 的 LOH 分配）。
+                // Fastest 比 Optimal 省一大截 CPU，连续复制时不会把后台 CPU 顶满。
                 using (var file = File.Create(temp))
                 using (var gzip = new GZipStream(file, CompressionLevel.Fastest))
-                using (var writer = new StreamWriter(gzip, new UTF8Encoding(false)))
+                using (var writer = new Utf8JsonWriter(gzip))
                 {
-                    writer.Write(json);
+                    JsonSerializer.Serialize(writer, snapshot, JsonOptions.Value);
                 }
 
                 File.Move(temp, AppPaths.CompressedIndexPath, true);
@@ -817,11 +1038,239 @@ public sealed class HistoryStore
                 }
 
                 _writtenGeneration = generation;
+                BackupIndexIfDue();
             }
             catch (Exception ex)
             {
                 Log.Error("写入历史索引失败", ex);
             }
         }
+    }
+
+    /// <summary>每天最多备份一次索引，保留最近 5 份；在写盘锁内、后台线程执行。</summary>
+    private void BackupIndexIfDue()
+    {
+        try
+        {
+            var now = DateTime.UtcNow;
+            if (now - _lastBackupUtc < TimeSpan.FromHours(24))
+            {
+                return;
+            }
+
+            if (!File.Exists(AppPaths.CompressedIndexPath))
+            {
+                return;
+            }
+
+            _lastBackupUtc = now;
+            Directory.CreateDirectory(AppPaths.BackupDir);
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            var target = Path.Combine(AppPaths.BackupDir, $"index-{stamp}.json.gz");
+            File.Copy(AppPaths.CompressedIndexPath, target, true);
+
+            var files = Directory.GetFiles(AppPaths.BackupDir, "index-*.json.gz")
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .ToList();
+            for (var index = 0; index < files.Count - 5; index++)
+            {
+                File.Delete(files[index]);
+            }
+
+            Log.Info($"已自动备份历史索引：{Path.GetFileName(target)}");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("自动备份历史索引失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 导出历史为 zip（索引 + 被引用的图片原图与缩略图）。只读取缓存目录内本程序生成的文件。
+    /// 调用前应先 FlushSync，确保压缩索引是最新的。
+    /// </summary>
+    public bool ExportArchive(string zipPath, IReadOnlyList<ClipboardEntry>? snapshot = null)
+    {
+        try
+        {
+            // 在后台线程调用时不要枚举 ObservableCollection：由调用方传入界面线程拍好的快照。
+            var entries = snapshot ?? _entries.ToArray();
+            var blobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var thumbs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in entries)
+            {
+                if (entry.Blob is not null)
+                {
+                    blobs.Add(entry.Blob);
+                    thumbs.Add(entry.Blob);
+                }
+
+                if (entry.Preview is not null)
+                {
+                    thumbs.Add(entry.Preview);
+                }
+            }
+
+            using var file = File.Create(zipPath);
+            using var archive = new ZipArchive(file, ZipArchiveMode.Create);
+
+            if (!File.Exists(AppPaths.CompressedIndexPath))
+            {
+                return false;
+            }
+
+            AddFileToArchive(archive, AppPaths.CompressedIndexPath, "index.json.gz");
+
+            foreach (var name in blobs)
+            {
+                if (SafeFile.TryResolveOwned(AppPaths.BlobsDir, name, out var path) && File.Exists(path))
+                {
+                    AddFileToArchive(archive, path, "blobs/" + name);
+                }
+            }
+
+            foreach (var name in thumbs)
+            {
+                if (SafeFile.TryResolveOwned(AppPaths.ThumbsDir, name, out var path) && File.Exists(path))
+                {
+                    AddFileToArchive(archive, path, "thumbs/" + name);
+                }
+            }
+
+            Log.Info($"已导出历史：{entries.Count} 条");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("导出历史失败", ex);
+            return false;
+        }
+    }
+
+    private static void AddFileToArchive(ZipArchive archive, string sourcePath, string entryName)
+    {
+        var entry = archive.CreateEntry(entryName, CompressionLevel.NoCompression);
+        using var output = entry.Open();
+        using var input = File.OpenRead(sourcePath);
+        input.CopyTo(output);
+    }
+
+    /// <summary>
+    /// 解析导入包并把缓存文件解到本程序缓存目录（只接受合规的 32 位十六进制文件名，不覆盖已有文件）。
+    /// 可在后台线程调用；返回的条目列表要交给 <see cref="MergeImported"/> 在 UI 线程合并。
+    /// </summary>
+    public List<ClipboardEntry>? ReadArchive(string zipPath)
+    {
+        try
+        {
+            using var file = File.OpenRead(zipPath);
+            using var archive = new ZipArchive(file, ZipArchiveMode.Read);
+            var entriesByName = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in archive.Entries)
+            {
+                entriesByName[item.FullName.Replace('\\', '/')] = item;
+            }
+
+            if (!entriesByName.TryGetValue("index.json.gz", out var indexEntry))
+            {
+                return null;
+            }
+
+            List<ClipboardEntry>? list;
+            using (var stream = indexEntry.Open())
+            using (var gzip = new GZipStream(stream, CompressionMode.Decompress))
+            {
+                list = JsonSerializer.Deserialize<List<ClipboardEntry>>(gzip, JsonOptions.Value);
+            }
+
+            if (list is null)
+            {
+                return null;
+            }
+
+            AppPaths.EnsureDirectories();
+            foreach (var entry in list)
+            {
+                if (entry.Blob is not null)
+                {
+                    ExtractOwned(entriesByName, "blobs/" + entry.Blob, AppPaths.BlobsDir, entry.Blob);
+                    ExtractOwned(entriesByName, "thumbs/" + entry.Blob, AppPaths.ThumbsDir, entry.Blob);
+                }
+
+                if (entry.Preview is not null)
+                {
+                    ExtractOwned(entriesByName, "thumbs/" + entry.Preview, AppPaths.ThumbsDir, entry.Preview);
+                }
+            }
+
+            return list;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("读取导入包失败", ex);
+            return null;
+        }
+    }
+
+    private static void ExtractOwned(
+        Dictionary<string, ZipArchiveEntry> entries,
+        string entryName,
+        string targetDirectory,
+        string ownedName)
+    {
+        if (!entries.TryGetValue(entryName, out var entry) ||
+            !SafeFile.TryResolveOwned(targetDirectory, ownedName, out var target) ||
+            File.Exists(target) ||
+            entry.Length > 256L * 1024 * 1024)
+        {
+            return;
+        }
+
+        try
+        {
+            using var input = entry.Open();
+            using var output = File.Create(target);
+            input.CopyTo(output);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"解包缓存文件失败：{ex.GetType().Name}");
+            SafeFile.DeleteOwned(targetDirectory, ownedName);
+        }
+    }
+
+    /// <summary>把导入包里的条目合并进当前历史（按 Id 与同类型哈希去重），返回实际新增条数。</summary>
+    public int MergeImported(IReadOnlyList<ClipboardEntry> imported, out int skipped)
+    {
+        skipped = 0;
+        if (!_loaded)
+        {
+            return 0;
+        }
+
+        var knownIds = new HashSet<string>(_entries.Select(entry => entry.Id), StringComparer.Ordinal);
+        var added = 0;
+        foreach (var entry in imported)
+        {
+            if (entry is null || !IsValid(entry) ||
+                !knownIds.Add(entry.Id) ||
+                FindByHash(entry.Hash, entry.Kind) is not null)
+            {
+                skipped++;
+                continue;
+            }
+
+            AddEntry(entry);
+            added++;
+        }
+
+        if (added > 0)
+        {
+            SortAll();
+            MarkDirty();
+            Log.Info($"已导入历史 {added} 条（跳过 {skipped} 条）");
+        }
+
+        return added;
     }
 }
