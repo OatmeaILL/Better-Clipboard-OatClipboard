@@ -16,26 +16,57 @@ Win+V sometimes drops entries for no obvious reason. OatClipboard writes every c
 
 - Text, rich text (RTF / HTML), clipboard images, image files, files and folders
 - Pin, search, filter by type, and a trash you can restore from
+- Entries are grouped by day and collapse from the header; the calendar jumps to any date that has entries
 - Click an entry to write it back and paste it into the window you came from
 - Or drag an entry straight into another application
 - Take over Win+V (restarts Explorer once)
 - Light, dark, or follow-system theme
 - Chinese and English interface, switchable in settings
+- Long text opens in its own window; `Ctrl` + wheel changes the font size
+
+### Grouped by day, calendar jump
+
+Entries are grouped by day, older days collapse to one line and expand when you click the header; the calendar in the top-right jumps straight to any day that has records.
+
+<p align="center">
+  <img src="design/demo/calendar-en.png" width="372" alt="Calendar jump">
+</p>
+
+### Trash
+
+Deleted entries go to the trash first; right-click to restore or delete for good. Clearing history works the same way.
+
+<p align="center">
+  <img src="design/demo/trash-en.png" width="372" alt="Trash">
+</p>
 
 ### Expand files
 
 One entry can hold several files. Open it to paste a single item, use `Ctrl` + click to select several, or drag a box over them. Right-click to paste, save a copy, or remove items from the record.
 
 <p align="center">
-  <img src="design/demo/gallery-en.png" width="430" alt="Expand files">
+  <img src="design/demo/gallery-en.png" width="470" alt="Expand files">
+</p>
+
+### Long text preview
+
+Long text opens in its own window; `Ctrl` + wheel changes the font size. Text over 200k characters renders in batches — load the next batch when you need it.
+
+<p align="center">
+  <img src="design/demo/text-en.png" width="430" alt="Text preview">
 </p>
 
 ### Settings
 
-Language, theme, shortcut, run at login, Win+V takeover, and history cleanup are all changed here.
+Language, theme, shortcut, run at login, Win+V takeover, and cleanup are grouped into four sections on the left.
 
 <p align="center">
-  <img src="design/demo/settings-en.png" width="430" alt="Settings">
+  <img src="design/demo/settings-en.png" width="560" alt="Settings">
+</p>
+
+<p align="center">
+  <img src="design/demo/settings-behavior-en.png" width="400" alt="Behavior">
+  <img src="design/demo/settings-cleanup-en.png" width="400" alt="Cleanup">
 </p>
 
 ## Install

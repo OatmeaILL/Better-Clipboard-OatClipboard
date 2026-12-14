@@ -16,26 +16,57 @@ Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进�
 
 - 文本、富文本（RTF / HTML）、剪贴板图片、图片文件、文件和文件夹
 - 置顶、搜索、按类型筛选，回收站可恢复
+- 记录按日期分组，点标题可折叠；右上角月历能跳到有记录的日期
 - 点条目写回剪贴板，并自动粘贴回原来的窗口
 - 也可以把条目直接拖进别的程序
 - 接管 Win+V（会重启一次资源管理器）
 - 浅色、深色、跟随系统
 - 中英文界面，在设置里随时切换
+- 长文本独立窗口预览，`Ctrl` + 滚轮调字号
+
+### 按日期分组，月历直达
+
+记录按天分组，旧日期折叠成一行，点标题才展开；右上角的日历可以直接跳到有记录的那天。
+
+<p align="center">
+  <img src="design/demo/calendar-zh.png" width="372" alt="月历跳转">
+</p>
+
+### 回收站
+
+删掉的记录先进回收站，右键可以恢复或彻底删除；清空历史也走这条路。
+
+<p align="center">
+  <img src="design/demo/trash-zh.png" width="372" alt="回收站">
+</p>
 
 ### 展开文件
 
 一条记录里可能有多个文件。展开后单击粘贴单个，`Ctrl` + 单击多选，空白处拖动框选，右键可以粘贴、另存为，或者把它们从这条记录里去掉。
 
 <p align="center">
-  <img src="design/demo/gallery-zh.png" width="430" alt="展开文件">
+  <img src="design/demo/gallery-zh.png" width="470" alt="展开文件">
+</p>
+
+### 长文本预览
+
+长文本在独立窗口里看，`Ctrl` + 滚轮调字号；超过 20 万字符会分批渲染，先显示一批，点“继续加载”再追加。
+
+<p align="center">
+  <img src="design/demo/text-zh.png" width="430" alt="文本预览">
 </p>
 
 ### 设置
 
-语言、主题、快捷键、开机启动、Win+V 接管、历史清理都在这里改。
+语言、主题、快捷键、开机启动、Win+V 接管、历史清理都按用途分在左侧四组里。
 
 <p align="center">
-  <img src="design/demo/settings-zh.png" width="430" alt="设置">
+  <img src="design/demo/settings-zh.png" width="560" alt="设置">
+</p>
+
+<p align="center">
+  <img src="design/demo/settings-behavior-zh.png" width="400" alt="使用方式">
+  <img src="design/demo/settings-cleanup-zh.png" width="400" alt="清理">
 </p>
 
 ## 安装
