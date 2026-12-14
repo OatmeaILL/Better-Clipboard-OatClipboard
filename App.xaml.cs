@@ -76,6 +76,17 @@ public partial class App : Application
 
         _capture = new CaptureService(_store);
         _capture.BackfillFilePreviews();
+
+        // 面板没打开时没有任何窗口在管内存：只要后台有新的复制（尤其是大图），
+        // 就在 60 秒后把闲置工作集还给系统。条件会在真正回收前再确认一次。
+        _store.EntriesChanged += (_, _) =>
+        {
+            if (_window is null || !_window.IsVisible)
+            {
+                MemoryTrim.ScheduleLater(() => _window is null || !_window.IsVisible);
+            }
+        };
+
         _messageWindow = new MessageWindow();
         _messageWindow.ClipboardUpdated += () => _capture.HandleClipboardUpdate();
         _messageWindow.HotkeyPressed += ShowPopup;
@@ -453,6 +464,9 @@ public partial class App : Application
         {
             return;
         }
+
+        // 面板马上要显示，取消尚未执行的空闲回收，避免刚回收完又换页。
+        MemoryTrim.Cancel();
 
         // 面板显示前的前台窗口，就是用户想粘贴回去的程序。
         // 从任务栏点开时前台是任务栏本身，没有可粘贴的内容，此时沿用上一次记住的目标。

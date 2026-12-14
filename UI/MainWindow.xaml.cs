@@ -389,6 +389,9 @@ public partial class MainWindow : Window
     /// <summary>在鼠标位置显示面板：先按物理像素摆好位置，再原地淡入。</summary>
     public void ShowAnimated()
     {
+        // 唤出前取消空闲回收，否则刚回收完又要重新换页，开面板会有一下顿感。
+        MemoryTrim.Cancel();
+
         // 子窗口打开期间会临时取消置顶，每次唤出都要恢复，否则面板会被别的窗口盖住。
         // 但还有子窗口开着时不能抢回来，否则面板会压住它们。
         if (_openChildCount == 0)
@@ -571,6 +574,10 @@ public partial class MainWindow : Window
 
         Panel.CacheMode = null;
         _isHiding = false;
+
+        // 面板收起、且没有子窗口时，过一会儿把闲置的工作集还给系统。
+        // 复制大图会瞬时占几十 MB（位图 + 编码缓冲），不给回去的话任务管理器里会一直虚高。
+        MemoryTrim.ScheduleLater(() => !IsVisible && _openChildCount == 0);
     }
 
     public void RequestClear()
