@@ -252,7 +252,7 @@
                         <!-- 常规：语言、主题、开机启动、低性能模式 -->
                         <StackPanel x:Name="GeneralPage">
                             <TextBlock x:Name="LanguageTitle" Text="语言" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="LanguageHint" Text="界面语言，立即生效。" Style="{StaticResource SectionHint}" />
+                            <TextBlock x:Name="LanguageHint" Text="切换后立即生效。" Style="{StaticResource SectionHint}" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                 <RadioButton x:Name="LanguageZh" Content="中文" Tag="zh" GroupName="Language"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Language_Checked" />
@@ -263,7 +263,7 @@
                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
 
                             <TextBlock x:Name="ThemeTitle" Text="主题" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="ThemeHint" Text="跟随系统，或强制使用浅色、深色。" Style="{StaticResource SectionHint}" />
+                            <TextBlock x:Name="ThemeHint" Text="默认跟随系统。" Style="{StaticResource SectionHint}" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                 <RadioButton x:Name="ThemeSystem" Content="跟随系统" Tag="system" GroupName="Theme"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Theme_Checked" />
@@ -298,7 +298,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock x:Name="LowPerfTitle" Text="低性能模式" Style="{StaticResource SectionTitle}" />
-                                    <TextBlock x:Name="LowPerfHint" Text="关闭平滑滚动与进出场动画、动画锁 60 帧，滚动时暂停加载缩略图，降低 CPU 与 GPU 占用。"
+                                    <TextBlock x:Name="LowPerfHint" Text="关闭动画和滚动时的缩略图加载，适合低配机器或远程桌面。"
                                                FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextTertiaryBrush}" />
                                 </StackPanel>
@@ -310,7 +310,7 @@
                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
 
                             <TextBlock x:Name="ExcludedTitle" Text="排除的应用" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="ExcludedHint" Text="这些程序复制的内容不会进入历史。填进程名，用逗号分隔，例如 KeePass, WeChat（可省略 .exe）。"
+                            <TextBlock x:Name="ExcludedHint" Text="不记录这些程序复制的内容，逗号分隔进程名，如 KeePass, WeChat。"
                                        Style="{StaticResource SectionHint}" />
                             <TextBox x:Name="ExcludedBox" Style="{StaticResource SettingInputStyle}"
                                      Width="300" HorizontalAlignment="Left" TextAlignment="Left" Padding="8,0"
@@ -321,7 +321,7 @@
                         <!-- 快捷键：打开面板的全局热键、接管 Win+V -->
                         <StackPanel x:Name="ShortcutsPage" Visibility="Collapsed">
                             <TextBlock x:Name="HotkeyTitle" Text="打开面板的快捷键" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="HotkeyHint" Text="被其他程序占用时会自动换用下一个组合。" Style="{StaticResource SectionHint}" />
+                            <TextBlock x:Name="HotkeyHint" Text="被占用时自动换下一个组合。" Style="{StaticResource SectionHint}" />
                             <UniformGrid Columns="2" HorizontalAlignment="Left" Margin="0,0,0,12">
                                 <RadioButton x:Name="HotkeyAltV" Content="Alt + V" Tag="alt+v" GroupName="Hotkey"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Hotkey_Checked" />
@@ -342,7 +342,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock x:Name="WinVTitle" Text="接管 Win + V" Style="{StaticResource SectionTitle}" />
-                                    <TextBlock x:Name="WinVHint" Text="让系统自带的剪贴板快捷键让位，改为打开 OatClipboard。切换时需要重启一次资源管理器。"
+                                    <TextBlock x:Name="WinVHint" Text="用 OatClipboard 替代系统 Win+V，切换时会重启一次资源管理器。"
                                                FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextTertiaryBrush}" />
                                 </StackPanel>
@@ -360,7 +360,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock x:Name="AutoCollapseTitle" Text="自动折叠旧日期" Style="{StaticResource SectionTitle}" />
-                                    <TextBlock x:Name="AutoCollapseHint" Text="只展开今天的条目，更早的日期折叠成一行，点一下才加载。关闭后恢复成一条到底的列表。"
+                                    <TextBlock x:Name="AutoCollapseHint" Text="更早的日期折叠成一行，点击展开；关闭后全部平铺显示。"
                                                FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextTertiaryBrush}" />
                                 </StackPanel>
@@ -372,7 +372,7 @@
                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
 
                             <TextBlock x:Name="BatchTitle" Text="缩略图每批加载数量" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="BatchHint" Text="展开文件窗口先加载这么多个，点省略号（或滚到底）继续加载。" Style="{StaticResource SectionHint}" />
+                            <TextBlock x:Name="BatchHint" Text="文件窗口首批加载数量，点省略号继续加载。" Style="{StaticResource SectionHint}" />
                             <StackPanel Orientation="Horizontal">
                                 <RadioButton x:Name="Batch5" Content="5" Tag="5" GroupName="Batch"
                                              Style="{StaticResource SegmentRadioStyle}" Checked="Batch_Checked" />
@@ -393,7 +393,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock x:Name="SearchTitleOnlyTitle" Text="仅搜索标题与文件名" Style="{StaticResource SectionTitle}" />
-                                    <TextBlock x:Name="SearchTitleOnlyHint" Text="开启后搜索不扫描正文，只匹配标题、副标题、备注和文件名；长文本很多时搜索更快。"
+                                    <TextBlock x:Name="SearchTitleOnlyHint" Text="搜索只匹配标题、备注和文件名，不扫描正文。长文本多时更快。"
                                                FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextTertiaryBrush}" />
                                 </StackPanel>
@@ -406,7 +406,7 @@
                         <!-- 存储：保留天数、回收站、启动清空 -->
                         <StackPanel x:Name="StoragePage" Visibility="Collapsed">
                             <TextBlock x:Name="CleanupTitle" Text="历史记录保留" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="CleanupHint" Text="超过保留天数的未置顶条目会自动移入回收站；回收站里超过保留天数的条目会被彻底删除。置顶条目不受影响。"
+                            <TextBlock x:Name="CleanupHint" Text="超期的未置顶条目移入回收站，置顶条目不受影响。"
                                        Style="{StaticResource SectionHint}" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                 <TextBlock x:Name="RetentionLabel" Text="保留天数" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -414,9 +414,25 @@
                                          LostFocus="Retention_LostFocus" KeyDown="Retention_KeyDown"
                                          PreviewTextInput="Retention_PreviewTextInput" ToolTip="0 表示不按时间清理" />
                                 <TextBlock x:Name="RetentionUnit" Text="天" FontSize="12" VerticalAlignment="Center" Margin="6,0,10,0" />
-                                <TextBlock x:Name="RetentionHint" Text="0 表示不按时间清理" FontSize="10.5" VerticalAlignment="Center"
+                                <TextBlock x:Name="RetentionHint" Text="0 表示不清理" FontSize="10.5" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextTertiaryBrush}" />
                             </StackPanel>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="RetentionOldestTitle" Text="按天分批清理" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock x:Name="RetentionOldestHint" Text="每次只清理最早一天的超期记录。"
+                                               FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="RetentionOldestSwitch" Grid.Column="1" Style="{StaticResource SwitchStyle}"
+                                              VerticalAlignment="Center" Checked="RetentionOldest_Toggled"
+                                              Unchecked="RetentionOldest_Toggled" />
+                            </Grid>
 
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                 <TextBlock x:Name="TrashRetentionLabel" Text="回收站保留天数" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -424,8 +440,20 @@
                                          LostFocus="TrashRetention_LostFocus" KeyDown="TrashRetention_KeyDown"
                                          PreviewTextInput="Retention_PreviewTextInput" ToolTip="0 表示不按时间清理回收站" />
                                 <TextBlock x:Name="TrashRetentionUnit" Text="天" FontSize="12" VerticalAlignment="Center" Margin="6,0,10,0" />
-                                <TextBlock x:Name="TrashRetentionHint" Text="0 表示不自动彻底删除" FontSize="10.5" VerticalAlignment="Center"
+                                <TextBlock x:Name="TrashRetentionHint" Text="0 表示不自动删除" FontSize="10.5" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextTertiaryBrush}" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
+
+                            <TextBlock x:Name="BlobLimitTitle" Text="图片缓存上限" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="BlobLimitHint" Text="超出后删除最旧的图片缓存。"
+                                       Style="{StaticResource SectionHint}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBox x:Name="BlobLimitBox" Style="{StaticResource SettingInputStyle}"
+                                         LostFocus="BlobLimit_LostFocus" KeyDown="BlobLimit_KeyDown"
+                                         PreviewTextInput="Retention_PreviewTextInput" ToolTip="16–10240 MB" />
+                                <TextBlock x:Name="BlobLimitUnit" Text="MB" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0" />
                             </StackPanel>
 
                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,12" />
@@ -437,7 +465,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock x:Name="ClearOnStartupTitle" Text="启动时清空历史" Style="{StaticResource SectionTitle}" />
-                                    <TextBlock x:Name="ClearOnStartupHint" Text="每次启动把未置顶的条目移入回收站，仍可在回收站恢复。"
+                                    <TextBlock x:Name="ClearOnStartupHint" Text="每次启动把未置顶条目移入回收站，可恢复。"
                                                FontSize="10.5" Margin="0,2,10,0" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextTertiaryBrush}" />
                                 </StackPanel>
@@ -449,7 +477,7 @@
                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
 
                             <TextBlock x:Name="TransferTitle" Text="导出与导入" Style="{StaticResource SectionTitle}" />
-                            <TextBlock x:Name="TransferHint" Text="导出为 zip 包（索引、图片原图与缩略图）；导入会把包里的记录合并到当前历史，重复的自动跳过。程序每天还会自动备份索引，保留最近 5 份。"
+                            <TextBlock x:Name="TransferHint" Text="导出为 zip；导入时合并并自动去重。索引每天自动备份，保留 5 份。"
                                        Style="{StaticResource SectionHint}" />
                             <StackPanel Orientation="Horizontal">
                                 <Button x:Name="ExportButton" Content="导出历史…" Click="Export_Click"

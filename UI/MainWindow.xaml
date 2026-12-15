@@ -229,6 +229,7 @@
 
         <DataTemplate x:Key="EntryTemplate">
             <Grid Background="Transparent"
+                  ToolTipService.IsEnabled="{Binding HasTooltip}"
                   PreviewMouseLeftButtonDown="Card_PreviewMouseLeftButtonDown"
                   MouseMove="Card_MouseMove"
                   MouseLeftButtonUp="Card_MouseLeftButtonUp"
@@ -427,6 +428,7 @@
         -->
         <DataTemplate x:Key="TextEntryTemplate">
             <Grid Background="Transparent"
+                  ToolTipService.IsEnabled="{Binding HasTooltip}"
                   PreviewMouseLeftButtonDown="Card_PreviewMouseLeftButtonDown"
                   MouseMove="Card_MouseMove"
                   MouseLeftButtonUp="Card_MouseLeftButtonUp"

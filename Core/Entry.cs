@@ -457,6 +457,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(SizeText));
         OnPropertyChanged(nameof(FileStateText));
         OnPropertyChanged(nameof(TooltipText));
+        OnPropertyChanged(nameof(HasTooltip));
         OnPropertyChanged(nameof(PreviewPath));
         OnPropertyChanged(nameof(IconRequest));
 
@@ -528,6 +529,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(SizeText));
         OnPropertyChanged(nameof(FileStateText));
         OnPropertyChanged(nameof(TooltipText));
+        OnPropertyChanged(nameof(HasTooltip));
         OnPropertyChanged(nameof(DisplaySubtitle));
         OnPropertyChanged(nameof(ReferenceLabel));
     }
@@ -635,6 +637,10 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         : Kind is EntryKind.Text or EntryKind.RichText
             ? TextTooltip
             : null;
+
+    /// <summary>有提示内容才启用 ToolTip，避免在图片等条目上弹出空白提示框。</summary>
+    [JsonIgnore]
+    public bool HasTooltip => !string.IsNullOrEmpty(TooltipText);
 
     /// <summary>
     /// 文本摘要最多只看前 2 万字符。剪贴板里可能是几百 KB 的长文，

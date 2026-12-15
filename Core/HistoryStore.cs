@@ -714,6 +714,7 @@ public sealed class HistoryStore
     /// <summary>
     /// 把超过保留天数的未置顶条目移入回收站，返回条数。
     /// days 为 0 表示不按时间清理；置顶条目永不自动清理。
+    /// 开启"每次只清最早一天"时，只处理超期条目里最早那一个自然日。
     /// </summary>
     public int ExpireOldEntries(int days)
     {
@@ -732,6 +733,14 @@ public sealed class HistoryStore
             return 0;
         }
 
+        if (Settings.RetentionOldestDayOnly)
+        {
+            var oldest = victims.Min(entry => entry.CreatedUtc.ToLocalTime().Date);
+            victims = victims
+                .Where(entry => entry.CreatedUtc.ToLocalTime().Date == oldest)
+                .ToList();
+        }
+
         foreach (var victim in victims)
         {
             MarkDeleted(victim);
@@ -745,6 +754,7 @@ public sealed class HistoryStore
     /// <summary>
     /// 彻底删除回收站里超过指定天数的条目，返回条数。
     /// days 为 0 表示不按时间清理回收站；仍然受回收站 200 条的容量上限约束。
+    /// 开启"每次只清最早一天"时，只处理超期记录里最早那一个自然日。
     /// </summary>
     public int ExpireTrash(int days)
     {
@@ -763,6 +773,14 @@ public sealed class HistoryStore
             return 0;
         }
 
+        if (Settings.RetentionOldestDayOnly)
+        {
+            var oldest = victims.Min(entry => entry.DeletedUtc!.Value.ToLocalTime().Date);
+            victims = victims
+                .Where(entry => entry.DeletedUtc!.Value.ToLocalTime().Date == oldest)
+                .ToList();
+        }
+
         foreach (var victim in victims)
         {
             RemoveEntry(victim);
@@ -772,6 +790,17 @@ public sealed class HistoryStore
         MarkDirty();
         Log.Info($"回收站中超过 {days} 天的 {victims.Count} 条已彻底删除");
         return victims.Count;
+    }
+
+    /// <summary>按当前设置立即执行一次容量/缓存上限检查（设置里改缓存上限后调用）。</summary>
+    public void EnforceLimits()
+    {
+        if (!_loaded)
+        {
+            return;
+        }
+
+        Evict();
     }
 
     private static bool IsValid(ClipboardEntry? entry)

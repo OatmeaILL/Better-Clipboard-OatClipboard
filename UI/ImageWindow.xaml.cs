@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using OatClipboard.Core;
 
 namespace OatClipboard.UI;
@@ -32,6 +33,9 @@ public partial class ImageWindow : Window
     private readonly DateTime _shownAt = DateTime.UtcNow;
 
     private BitmapSource? _source;
+    private WriteableBitmap? _gifBitmap;
+    private int _imageWidth;
+    private int _imageHeight;
     private double _fitZoom = 1;
     private double _zoom = 1;
     private bool _fitPending = true;
@@ -39,6 +43,13 @@ public partial class ImageWindow : Window
     private bool _closed;
 
     private LoadState _state = LoadState.Loading;
+
+    /// <summary>GIF 动图流式合成状态；静态图或超限时保持 null。</summary>
+    private GifAnimation.Data? _gif;
+    private DispatcherTimer? _gifTimer;
+
+    /// <summary>已解码出可显示的图（静态源或 GIF 画布）。</summary>
+    private bool HasImage => _source is not null || _gifBitmap is not null;
 
     /// <summary>
     /// 是否因为失焦被自动关掉（不是用户点关闭/Esc）。
@@ -81,6 +92,11 @@ public partial class ImageWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            _gifTimer?.Stop();
+            _gifTimer = null;
+            _gif = null;
+            _gifBitmap = null;
+            _source = null;
             L10n.LanguageChanged -= OnLanguageChanged;
         };
 
@@ -131,14 +147,14 @@ public partial class ImageWindow : Window
     /// <summary>右下角显示加载后的像素尺寸与缩放百分比；缩放时只更新这里。</summary>
     private void UpdateStatusText()
     {
-        if (_state != LoadState.Ready || _source is null)
+        if (_state != LoadState.Ready || !HasImage)
         {
             StatusText.Visibility = Visibility.Collapsed;
             return;
         }
 
         StatusText.Visibility = Visibility.Visible;
-        StatusText.Text = L10n.F("image.status", _source.PixelWidth, _source.PixelHeight,
+        StatusText.Text = L10n.F("image.status", _imageWidth, _imageHeight,
             (int)Math.Round(_zoom * 100));
     }
 
@@ -150,6 +166,7 @@ public partial class ImageWindow : Window
     {
         var dispatcher = Dispatcher;
         BitmapSource? source = null;
+        GifAnimation.Data? gif = null;
         try
         {
             await DecodeGate.WaitAsync();
@@ -157,9 +174,21 @@ public partial class ImageWindow : Window
             {
                 var maxSide = PerformanceMode.Enabled ? 2048 : 4096;
                 source = await Task.Run(() =>
-                    FilePreview.TryDecode(_path, maxSide, out var bitmap, 64L * 1024 * 1024)
-                        ? bitmap
-                        : null);
+                {
+                    var ok = FilePreview.TryDecode(_path, maxSide, out var bitmap, 64L * 1024 * 1024);
+                    if (!ok)
+                    {
+                        return null;
+                    }
+
+                    // 动图解码比较重，和静态第一帧一起放到后台。低性能模式只留静态帧。
+                    if (!PerformanceMode.Enabled && GifAnimation.IsGif(_path))
+                    {
+                        gif = GifAnimation.TryLoad(_path);
+                    }
+
+                    return (BitmapSource?)bitmap;
+                });
             }
             finally
             {
@@ -185,23 +214,101 @@ public partial class ImageWindow : Window
                 return;
             }
 
+            _state = LoadState.Ready;
+
+            if (gif is not null && !PerformanceMode.Enabled)
+            {
+                // 流式播放：只建一块可复用画布位图，之后每帧合成完直接写进去。
+                _imageWidth = gif.Width;
+                _imageHeight = gif.Height;
+                _gif = gif;
+                _gifBitmap = new WriteableBitmap(
+                    gif.Width, gif.Height, 96, 96, PixelFormats.Bgra32, null);
+                _gif.Reset();
+                var firstDelay = _gif.Advance();
+                PushGifFrame();
+
+                // 画布位图已包含第一帧，静态解码结果释放掉省一份像素内存。
+                _source = null;
+                Picture.Width = gif.Width;
+                Picture.Height = gif.Height;
+                Picture.Source = _gifBitmap;
+                UpdateChrome();
+                TryFit();
+                StartGifPlayback(firstDelay);
+                return;
+            }
+
             _source = source;
+            _imageWidth = source.PixelWidth;
+            _imageHeight = source.PixelHeight;
 
             // 按像素尺寸排版，把图片自带的 DPI 元数据（照片常见 72/300 DPI）归一化：
             // 否则 1 个像素会被当成 96/300 个 DIP，宽图会缩得很小，适配比例也对不上。
             Picture.Width = source.PixelWidth;
             Picture.Height = source.PixelHeight;
             Picture.Source = source;
-            _state = LoadState.Ready;
             UpdateChrome();
             TryFit();
         }));
     }
 
+    /// <summary>把合成好的当前帧写进可复用位图。</summary>
+    private void PushGifFrame()
+    {
+        if (_gif is null || _gifBitmap is null)
+        {
+            return;
+        }
+
+        _gifBitmap.WritePixels(
+            new Int32Rect(0, 0, _gif.Width, _gif.Height),
+            _gif.Canvas,
+            _gif.Stride,
+            0);
+    }
+
+    /// <summary>GIF 动图按每帧延时循环播放；关闭窗口时由 Closed 停表并释放。</summary>
+    private void StartGifPlayback(int firstDelay)
+    {
+        if (_gif is null || _gifBitmap is null || _gif.FrameCount < 2)
+        {
+            return;
+        }
+
+        _gifTimer = new DispatcherTimer();
+        _gifTimer.Tick += (_, _) => AdvanceGifFrame();
+        ScheduleNextGifFrame(firstDelay);
+    }
+
+    private void ScheduleNextGifFrame(int delay)
+    {
+        if (_gifTimer is null)
+        {
+            return;
+        }
+
+        _gifTimer.Interval = TimeSpan.FromMilliseconds(delay);
+        _gifTimer.Start();
+    }
+
+    private void AdvanceGifFrame()
+    {
+        if (_gif is null || _gifBitmap is null || _gifTimer is null)
+        {
+            return;
+        }
+
+        _gifTimer.Stop();
+        var delay = _gif.Advance();
+        PushGifFrame();
+        ScheduleNextGifFrame(delay);
+    }
+
     /// <summary>按当前窗口大小算一次"刚好放下"的比例；拖动过缩放后不再自动重算。</summary>
     private void TryFit()
     {
-        if (!_fitPending || _source is null)
+        if (!_fitPending || !HasImage)
         {
             return;
         }
@@ -219,8 +326,8 @@ public partial class ImageWindow : Window
         var availableHeight = Math.Max(1, height - margin * 2);
 
         _fitZoom = Math.Min(1, Math.Min(
-            availableWidth / _source.PixelWidth,
-            availableHeight / _source.PixelHeight));
+            availableWidth / _imageWidth,
+            availableHeight / _imageHeight));
 
         _fitPending = false;
         ApplyZoom(_fitZoom, null);
@@ -273,7 +380,7 @@ public partial class ImageWindow : Window
 
     private void ResetFit()
     {
-        if (_source is null)
+        if (!HasImage)
         {
             return;
         }
@@ -394,7 +501,7 @@ public partial class ImageWindow : Window
     /// <summary>Ctrl + 滚轮缩放；不按 Ctrl 或鼠标不在图片区域时交给默认处理，避免误触。</summary>
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_source is null ||
+        if (!HasImage ||
             !Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ||
             !Viewport.IsMouseOver)
         {
@@ -414,7 +521,8 @@ public partial class ImageWindow : Window
     }
 
     private void Viewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {        if (_source is null)
+    {
+        if (!HasImage)
         {
             return;
         }

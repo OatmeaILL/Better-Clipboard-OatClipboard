@@ -46,7 +46,9 @@ public partial class SettingsWindow : Window
         StartupSwitch.IsChecked = app.IsStartupEnabled;
         WinVSwitch.IsChecked = app.Settings.OverrideWinV;
         RetentionBox.Text = app.Settings.RetentionDays.ToString();
+        RetentionOldestSwitch.IsChecked = app.Settings.RetentionOldestDayOnly;
         TrashRetentionBox.Text = app.Settings.TrashRetentionDays.ToString();
+        BlobLimitBox.Text = (app.Settings.MaxBlobBytes / (1024 * 1024)).ToString();
         ClearOnStartupSwitch.IsChecked = app.Settings.ClearOnStartup;
         SearchTitleOnlySwitch.IsChecked = app.Settings.SearchTitleOnly;
         ExcludedBox.Text = string.Join(", ", app.Settings.ExcludedProcesses);
@@ -207,10 +209,15 @@ public partial class SettingsWindow : Window
         RetentionUnit.Text = L10n.T("set.days");
         RetentionHint.Text = L10n.T("set.retentionHint");
         RetentionBox.ToolTip = L10n.T("set.retentionHint");
+        RetentionOldestTitle.Text = L10n.T("set.retentionOldest");
+        RetentionOldestHint.Text = L10n.T("set.retentionOldestHint");
         TrashRetentionLabel.Text = L10n.T("set.trashRetention");
         TrashRetentionUnit.Text = L10n.T("set.days");
         TrashRetentionHint.Text = L10n.T("set.trashRetentionHint");
         TrashRetentionBox.ToolTip = L10n.T("set.trashRetentionTip");
+        BlobLimitTitle.Text = L10n.T("set.blobLimit");
+        BlobLimitHint.Text = L10n.T("set.blobLimitHint");
+        BlobLimitUnit.Text = L10n.T("set.blobLimitUnit");
 
         ClearOnStartupTitle.Text = L10n.T("set.clearOnStartup");
         ClearOnStartupHint.Text = L10n.T("set.clearOnStartupHint");
@@ -598,6 +605,52 @@ public partial class SettingsWindow : Window
         }
 
         _app.SetTrashRetentionDays(days);
+    }
+
+    private void RetentionOldest_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        _app.SetRetentionOldestDayOnly(RetentionOldestSwitch.IsChecked == true);
+    }
+
+    private void BlobLimit_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+
+        ApplyBlobLimit();
+        Keyboard.ClearFocus();
+        e.Handled = true;
+    }
+
+    private void BlobLimit_LostFocus(object sender, RoutedEventArgs e) => ApplyBlobLimit();
+
+    private void ApplyBlobLimit()
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        if (!int.TryParse(BlobLimitBox.Text, out var megabytes))
+        {
+            megabytes = (int)(_app.Settings.MaxBlobBytes / (1024 * 1024));
+        }
+
+        megabytes = Math.Clamp(megabytes, 16, 10240);
+        BlobLimitBox.Text = megabytes.ToString();
+        if ((long)megabytes * 1024 * 1024 == _app.Settings.MaxBlobBytes)
+        {
+            return;
+        }
+
+        _app.SetBlobLimitMB(megabytes);
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => RequestClose();

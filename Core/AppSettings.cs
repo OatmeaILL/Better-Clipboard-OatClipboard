@@ -62,6 +62,12 @@ public sealed class AppSettings
     /// <summary>回收站保留天数，0 表示不按时间清理。超期条目会从回收站彻底删除。</summary>
     public int TrashRetentionDays { get; set; }
 
+    /// <summary>
+    /// 按保留天数清理时每次只处理最早一天的过期记录，而不是把所有超期条目一次清掉。
+    /// 关闭时保持原行为：一次清理全部超期条目。
+    /// </summary>
+    public bool RetentionOldestDayOnly { get; set; }
+
     /// <summary>每次启动把未置顶的历史移入回收站。</summary>
     public bool ClearOnStartup { get; set; }
 

@@ -299,6 +299,18 @@ public partial class MainWindow : Window
         RebuildList();
     }
 
+    /// <summary>
+    /// 启动空闲时预热：趁界面空闲先把列表排好，第一次唤出时不必再跑一遍分组/过滤。
+    /// 预热之后数据若有变化，QueueRebuild 会把 _listStale 置回 true，唤出时照常重建。
+    /// </summary>
+    internal void Prewarm()
+    {
+        if (_ready && _listStale)
+        {
+            RebuildList(resetScroll: true);
+        }
+    }
+
     /// <summary>设置里的"自动折叠旧日期"开关变了：忘掉用户点过的状态，按新设置重排。</summary>
     public void RefreshDayGrouping()
     {
@@ -490,6 +502,9 @@ public partial class MainWindow : Window
         else
         {
             PrewarmThumbnails();
+            // 先把首次布局算完再启动入场动画：布局连同容器生成如果压在动画开始之后，
+            // 动画时钟会在首次绘制前就走完，看起来就是"卡一下直接出现、没有动画"。
+            UpdateLayout();
             StartEnterAnimation();
         }
 

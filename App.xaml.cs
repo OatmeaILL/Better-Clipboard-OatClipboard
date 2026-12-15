@@ -79,6 +79,8 @@ public partial class App : Application
 
         _store.ExpireOldEntries(_settings.RetentionDays);
         _store.ExpireTrash(_settings.TrashRetentionDays);
+        // 按当前图片缓存上限和条数上限检查一次（设置里改小上限后重启即生效）。
+        _store.EnforceLimits();
 
         _capture = new CaptureService(_store);
         _capture.SetExcludedProcesses(_settings.ExcludedProcesses);
@@ -114,6 +116,23 @@ public partial class App : Application
         if (e.Args.Any(argument => argument.Equals("--show", StringComparison.OrdinalIgnoreCase)))
         {
             Dispatcher.BeginInvoke(new Action(ShowPopup));
+            return;
+        }
+
+        // 启动空闲时预先把主面板构造好并排一次列表，把 XAML 解析与首次布局从
+        // 第一次唤出里挪走，否则首次唤出会卡一下、入场动画也来不及播。
+        // 低性能模式本来就关闭动画，不必为了首次唤出常驻一份面板占内存。
+        if (!PerformanceMode.Enabled)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (_window is null && !Dispatcher.HasShutdownStarted)
+                {
+                    EnsureWindow().Prewarm();
+                    // 预热完长期不唤出时把工作集还回去，避免常驻内存看着涨了一截。
+                    MemoryTrim.ScheduleLater(() => _window is null || !_window.IsVisible);
+                }
+            }));
         }
     }
 
@@ -328,6 +347,32 @@ public partial class App : Application
         var moved = _store.ExpireOldEntries(_settings.RetentionDays);
         var suffix = moved > 0 ? $"，已移入回收站 {moved} 条" : string.Empty;
         Log.Info($"保留天数设为 {_settings.RetentionDays} 天{suffix}");
+    }
+
+    /// <summary>按时间清理时是否每次只处理最早一天。</summary>
+    public void SetRetentionOldestDayOnly(bool enabled)
+    {
+        _settings.RetentionOldestDayOnly = enabled;
+        _settings.Save();
+
+        if (enabled)
+        {
+            // 切到新模式后按新规则先清一次，否则要等下次定时器才生效。
+            _store.ExpireOldEntries(_settings.RetentionDays);
+            _store.ExpireTrash(_settings.TrashRetentionDays);
+        }
+
+        Log.Info(enabled ? "按时间清理改为每次只清最早一天" : "按时间清理改为一次清理全部超期");
+    }
+
+    /// <summary>设置图片缓存上限（MB）并立即按新上限淘汰最旧的图片缓存。</summary>
+    public void SetBlobLimitMB(int megabytes)
+    {
+        var clamped = Math.Clamp(megabytes, 16, 10240);
+        _settings.MaxBlobBytes = (long)clamped * 1024 * 1024;
+        _settings.Save();
+        _store.EnforceLimits();
+        Log.Info($"图片缓存上限设为 {clamped} MB");
     }
 
     public void SetClearOnStartup(bool enabled)
