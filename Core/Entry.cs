@@ -447,8 +447,12 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(Files));
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(ItemCount));
+        OnPropertyChanged(nameof(HasMultiple));
+        OnPropertyChanged(nameof(CountBadge));
+        OnPropertyChanged(nameof(ReferenceLabel));
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(DisplaySubtitle));
         OnPropertyChanged(nameof(KindText));
         OnPropertyChanged(nameof(SizeText));
         OnPropertyChanged(nameof(FileStateText));
@@ -605,7 +609,7 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         return builder.ToString();
     }
 
-    /// <summary>鼠标悬停时的文本预览：最多 20 行，单行过长也截断。</summary>
+    /// <summary>鼠标悬停时的文本预览：最多 10 行，单行最多 120 字符。</summary>
     [JsonIgnore]
     public string? TextTooltip
     {

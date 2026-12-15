@@ -89,6 +89,7 @@
                   SizeChanged="Viewport_SizeChanged"
                   MouseLeftButtonDown="Viewport_MouseLeftButtonDown"
                   MouseLeftButtonUp="Viewport_MouseLeftButtonUp"
+                  LostMouseCapture="Viewport_LostMouseCapture"
                   MouseMove="Viewport_MouseMove">
                 <Image x:Name="Picture" Stretch="Fill" HorizontalAlignment="Center" VerticalAlignment="Center"
                        RenderTransformOrigin="0.5,0.5" Visibility="Collapsed">

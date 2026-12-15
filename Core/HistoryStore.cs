@@ -25,6 +25,10 @@ public sealed class HistoryStore
     /// <summary>回收站最多保留的条数，超出后彻底删除最旧的。</summary>
     private const int TrashLimit = 200;
 
+    /// <summary>常规合并写盘延迟与失败后的重试间隔（失败退避，避免磁盘异常时高频重试）。</summary>
+    private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan SaveRetryDelay = TimeSpan.FromSeconds(5);
+
     /// <summary>超过这个长度的 RTF 不再保留副本（约 512K 字符）。</summary>
     private const int LargeRtfThreshold = 512 * 1024;
 
@@ -60,7 +64,7 @@ public sealed class HistoryStore
         Entries = new ReadOnlyObservableCollection<ClipboardEntry>(_entries);
         _entries.CollectionChanged += (_, args) => EntriesChanged?.Invoke(this, args);
 
-        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _saveTimer = new DispatcherTimer { Interval = SaveDelay };
         _saveTimer.Tick += (_, _) =>
         {
             _saveTimer.Stop();
@@ -95,6 +99,9 @@ public sealed class HistoryStore
     /// 这些操作不改变集合本身，视图需要主动重新过滤。
     /// </summary>
     public event Action? EntryStateChanged;
+
+    /// <summary>从条目里移除部分文件后请求重建缩略图（由 CaptureService 订阅）。</summary>
+    public event Action<ClipboardEntry>? PreviewRefreshRequested;
 
     public void Load()
     {
@@ -316,7 +323,8 @@ public sealed class HistoryStore
         var existing = FindByHash(entry.Hash, entry.Kind);
         if (existing is not null)
         {
-            Bump(existing);
+            // 用条目自带的捕获时间：图片在后台编码完成后才入库，不能被完成时间影响排序。
+            Bump(existing, entry.CreatedUtc);
             return existing;
         }
 
@@ -333,7 +341,13 @@ public sealed class HistoryStore
     /// 把已有条目重新排到最前面，不产生重复记录。
     /// 重新捕获同一内容意味着用户再次复制，放在回收站里的条目要一并复活。
     /// </summary>
-    public void Bump(ClipboardEntry entry)
+    public void Bump(ClipboardEntry entry) => Bump(entry, DateTime.UtcNow);
+
+    /// <summary>
+    /// 按给定时间重新排到最前。图片异步入库时要传捕获时刻，
+    /// 否则旧的截图会按编码完成的先后排到新复制的内容前面。
+    /// </summary>
+    public void Bump(ClipboardEntry entry, DateTime createdUtc)
     {
         if (entry.IsDeleted)
         {
@@ -346,7 +360,7 @@ public sealed class HistoryStore
             return;
         }
 
-        entry.CreatedUtc = DateTime.UtcNow;
+        entry.CreatedUtc = createdUtc;
         InsertEntry(FindInsertIndex(entry), entry);
         MarkDirty();
         EntryStateChanged?.Invoke();
@@ -517,8 +531,10 @@ public sealed class HistoryStore
         }
         else
         {
-            // 缩略图可能来自被移除的那个文件，清掉失效预览，避免卡片继续显示已移除的内容。
+            // 缩略图可能来自被移除的那个文件，清掉失效预览，避免卡片继续显示已移除的内容；
+            // 再请 CaptureService 从剩余的第一张图片重新生成，不然卡片会一直退回系统图标。
             entry.SetPreview(null);
+            PreviewRefreshRequested?.Invoke(entry);
             MarkDirty();
             EntryStateChanged?.Invoke();
             Log.Info($"已从记录中移除 {paths.Count} 项，剩余 {left} 项");
@@ -666,7 +682,10 @@ public sealed class HistoryStore
         }
 
         _dirty = false;
-        WriteIndex(_entries.ToArray(), ++_generation);
+        if (!WriteIndex(_entries.ToArray(), ++_generation))
+        {
+            _dirty = true;
+        }
     }
 
     /// <summary>
@@ -968,6 +987,7 @@ public sealed class HistoryStore
 
         _dirty = true;
         _saveTimer.Stop();
+        _saveTimer.Interval = SaveDelay;
         _saveTimer.Start();
     }
 
@@ -993,18 +1013,51 @@ public sealed class HistoryStore
 
         Task.Run(() =>
         {
+            var ok = false;
             try
             {
-                WriteIndex(snapshot, generation);
+                ok = WriteIndex(snapshot, generation);
             }
             finally
             {
                 _writing = false;
             }
+
+            if (!ok)
+            {
+                // 写盘失败（磁盘临时被占用、空间不足等）时恢复脏标记并延迟重试，
+                // 否则这批修改会一直留在内存里，直到下一次有改动才再次尝试落盘。
+                ScheduleSaveRetry();
+            }
         });
     }
 
-    private void WriteIndex(ClipboardEntry[] snapshot, int generation)
+    /// <summary>写盘失败后回到界面线程恢复脏标记，以 5 秒退避重试。</summary>
+    private void ScheduleSaveRetry()
+    {
+        try
+        {
+            _saveTimer.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_loaded || _dirty)
+                {
+                    // 退出中，或已经有新的改动在等常规 400ms 写盘。
+                    return;
+                }
+
+                _dirty = true;
+                _saveTimer.Stop();
+                _saveTimer.Interval = SaveRetryDelay;
+                _saveTimer.Start();
+            }));
+        }
+        catch
+        {
+            // 程序正在退出或调度器已关闭，忽略。
+        }
+    }
+
+    private bool WriteIndex(ClipboardEntry[] snapshot, int generation)
     {
         lock (_writeLock)
         {
@@ -1013,7 +1066,7 @@ public sealed class HistoryStore
                 if (generation < _writtenGeneration)
                 {
                     // 已有更新的快照写出，丢弃这次旧快照。
-                    return;
+                    return true;
                 }
 
                 AppPaths.EnsureDirectories();
@@ -1039,10 +1092,12 @@ public sealed class HistoryStore
 
                 _writtenGeneration = generation;
                 BackupIndexIfDue();
+                return true;
             }
             catch (Exception ex)
             {
                 Log.Error("写入历史索引失败", ex);
+                return false;
             }
         }
     }
@@ -1111,30 +1166,56 @@ public sealed class HistoryStore
                 }
             }
 
-            using var file = File.Create(zipPath);
-            using var archive = new ZipArchive(file, ZipArchiveMode.Create);
-
             if (!File.Exists(AppPaths.CompressedIndexPath))
             {
+                // 先确认索引存在再创建目标文件：空历史导出失败时不留一个空 zip。
                 return false;
             }
 
-            AddFileToArchive(archive, AppPaths.CompressedIndexPath, "index.json.gz");
-
-            foreach (var name in blobs)
+            var created = false;
+            try
             {
-                if (SafeFile.TryResolveOwned(AppPaths.BlobsDir, name, out var path) && File.Exists(path))
+                using (var file = File.Create(zipPath))
                 {
-                    AddFileToArchive(archive, path, "blobs/" + name);
+                    created = true;
+                    using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                    {
+                        AddFileToArchive(archive, AppPaths.CompressedIndexPath, "index.json.gz");
+
+                        foreach (var name in blobs)
+                        {
+                            if (SafeFile.TryResolveOwned(AppPaths.BlobsDir, name, out var path) && File.Exists(path))
+                            {
+                                AddFileToArchive(archive, path, "blobs/" + name);
+                            }
+                        }
+
+                        foreach (var name in thumbs)
+                        {
+                            if (SafeFile.TryResolveOwned(AppPaths.ThumbsDir, name, out var path) && File.Exists(path))
+                            {
+                                AddFileToArchive(archive, path, "thumbs/" + name);
+                            }
+                        }
+                    }
                 }
             }
-
-            foreach (var name in thumbs)
+            catch
             {
-                if (SafeFile.TryResolveOwned(AppPaths.ThumbsDir, name, out var path) && File.Exists(path))
+                // 写入中途失败时清掉半成品（只删本次创建的目标文件）。
+                if (created)
                 {
-                    AddFileToArchive(archive, path, "thumbs/" + name);
+                    try
+                    {
+                        File.Delete(zipPath);
+                    }
+                    catch
+                    {
+                        // 清理失败不影响错误返回。
+                    }
                 }
+
+                throw;
             }
 
             Log.Info($"已导出历史：{entries.Count} 条");

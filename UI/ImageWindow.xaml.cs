@@ -459,4 +459,16 @@ public partial class ImageWindow : Window
         Viewport.ReleaseMouseCapture();
         Viewport.Cursor = Cursors.Hand;
     }
+
+    /// <summary>捕获被系统或别的窗口拿走时复位平移状态，避免光标卡在拖动样式。</summary>
+    private void Viewport_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (!_panning)
+        {
+            return;
+        }
+
+        _panning = false;
+        Viewport.Cursor = Cursors.Hand;
+    }
 }

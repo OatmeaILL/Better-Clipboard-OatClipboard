@@ -139,8 +139,9 @@ internal static class SafeFile
     }
 
     /// <summary>
-    /// 把一组源文件复制到目标文件夹。只复制、不移动，
-    /// 同名文件自动改名，绝不覆盖目标位置已有的任何文件。可在后台线程调用。
+    /// 把一组源文件/文件夹复制到目标文件夹。只复制、不移动，
+    /// 同名项自动改名，绝不覆盖目标位置已有的任何文件。可在后台线程调用。
+    /// 文件夹递归复制，跳过符号链接/联接点避免循环。
     /// </summary>
     public static (int Copied, int Failed) CopyFiles(string targetDirectory, IReadOnlyList<string> sources)
     {
@@ -151,11 +152,27 @@ internal static class SafeFile
         {
             try
             {
-                var name = Path.GetFileName(source);
+                string name;
+                if (Directory.Exists(source))
+                {
+                    name = Path.GetFileName(Path.TrimEndingDirectorySeparator(source));
+                }
+                else
+                {
+                    name = Path.GetFileName(source);
+                }
+
                 if (string.IsNullOrEmpty(name))
                 {
                     failed++;
-                    Log.Warn("另存文件跳过：源路径没有文件名");
+                    Log.Warn("另存跳过：源路径没有名称");
+                    continue;
+                }
+
+                if (Directory.Exists(source))
+                {
+                    var targetDir = MakeUniqueDirectoryPath(targetDirectory, name);
+                    CopyDirectory(source, targetDir, ref copied, ref failed);
                     continue;
                 }
 
@@ -166,19 +183,80 @@ internal static class SafeFile
             catch (Exception ex)
             {
                 failed++;
-                Log.Error("另存文件失败", ex);
+                Log.Error("另存失败", ex);
             }
         }
 
-        Log.Info($"文件另存完成：成功 {copied} 项，失败 {failed} 项");
+        Log.Info($"另存完成：成功 {copied} 项，失败 {failed} 项");
         return (copied, failed);
     }
 
-    /// <summary>目标已存在时追加 (1)、(2)… 后缀，绝不覆盖。</summary>
+    /// <summary>递归复制目录，目标目录由调用方保证是全新的；逐文件计数，单项失败不影响其它文件。</summary>
+    private static void CopyDirectory(string sourceDirectory, string targetDirectory, ref int copied, ref int failed)
+    {
+        var pending = new Stack<(string Source, string Target)>();
+        pending.Push((sourceDirectory, targetDirectory));
+
+        while (pending.Count > 0)
+        {
+            var (source, target) = pending.Pop();
+            try
+            {
+                Directory.CreateDirectory(target);
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Log.Error("另存文件夹失败", ex);
+                continue;
+            }
+
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(source))
+                {
+                    try
+                    {
+                        var fileTarget = MakeUniquePath(target, Path.GetFileName(file));
+                        File.Copy(file, fileTarget, false);
+                        copied++;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed++;
+                        Log.Error("另存文件失败", ex);
+                    }
+                }
+
+                foreach (var directory in Directory.EnumerateDirectories(source))
+                {
+                    // 符号链接/联接点可能指回上级或别处，跳过避免循环和越界复制。
+                    if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        Log.Warn("另存跳过符号链接或联接点目录");
+                        continue;
+                    }
+
+                    var childName = Path.GetFileName(Path.TrimEndingDirectorySeparator(directory));
+                    if (!string.IsNullOrEmpty(childName))
+                    {
+                        pending.Push((directory, Path.Combine(target, childName)));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Log.Error("读取源文件夹失败", ex);
+            }
+        }
+    }
+
+    /// <summary>目标已存在（同名文件或目录）时追加 (1)、(2)… 后缀，绝不覆盖。</summary>
     private static string MakeUniquePath(string directory, string fileName)
     {
         var target = Path.Combine(directory, fileName);
-        if (!File.Exists(target))
+        if (!File.Exists(target) && !Directory.Exists(target))
         {
             return target;
         }
@@ -188,13 +266,34 @@ internal static class SafeFile
         for (var index = 1; index < 1000; index++)
         {
             target = Path.Combine(directory, $"{stem} ({index}){extension}");
-            if (!File.Exists(target))
+            if (!File.Exists(target) && !Directory.Exists(target))
             {
                 return target;
             }
         }
 
         throw new IOException("目标文件夹里同名文件过多");
+    }
+
+    /// <summary>目标已存在同名文件夹时同样追加 (1)、(2)… 后缀。</summary>
+    private static string MakeUniqueDirectoryPath(string directory, string folderName)
+    {
+        var target = Path.Combine(directory, folderName);
+        if (!Directory.Exists(target) && !File.Exists(target))
+        {
+            return target;
+        }
+
+        for (var index = 1; index < 1000; index++)
+        {
+            target = Path.Combine(directory, $"{folderName} ({index})");
+            if (!Directory.Exists(target) && !File.Exists(target))
+            {
+                return target;
+            }
+        }
+
+        throw new IOException("目标文件夹里同名文件夹过多");
     }
 
     /// <summary>只在资源管理器里定位文件，不打开、不执行它。</summary>

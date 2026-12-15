@@ -129,6 +129,9 @@ public partial class MainWindow : Window
 
     /// <summary>后台搜索的代次。只允许最新一代回填，防止慢的旧任务覆盖新结果。</summary>
     private int _searchGeneration;
+
+    /// <summary>数据变化后已排了一次搜索重算，同一轮里的后续集合通知直接合并掉。</summary>
+    private bool _searchRestartPending;
     private bool _ready;
     private bool _isHiding;
     private bool _suppressAutoHide;
@@ -257,6 +260,12 @@ public partial class MainWindow : Window
             var today = DateTime.Today;
             if (today == _lastDay)
             {
+                // 面板一直开着时，"x 分钟前"也要跟着走；只在可见时刷新，隐藏时不做无用功。
+                if (IsVisible)
+                {
+                    RefreshRelativeTimes();
+                }
+
                 return;
             }
 
@@ -1137,6 +1146,21 @@ public partial class MainWindow : Window
         return list;
     }
 
+    /// <summary>Ctrl+A：选中当前列表里所有条目（日期标题不参与）。</summary>
+    private void SelectAllEntries()
+    {
+        if (_entryPositions.Count == 0)
+        {
+            return;
+        }
+
+        EntryList.SelectedItems.Clear();
+        foreach (var position in _entryPositions)
+        {
+            EntryList.SelectedItems.Add(_listItems[position]);
+        }
+    }
+
     private void UndoDelete()
     {
         ShowToast(_store.UndoLastDelete() ? L10n.T("toast.undone") : L10n.T("toast.nothingUndo"));
@@ -1186,7 +1210,8 @@ public partial class MainWindow : Window
     private async void SaveFiles(ClipboardEntry entry)
     {
         var all = entry.Files ?? new List<string>();
-        var sources = all.Where(File.Exists).ToList();
+        // 文件夹也支持另存（递归复制），与展开文件窗保持一致。
+        var sources = all.Where(path => File.Exists(path) || Directory.Exists(path)).ToList();
         if (sources.Count == 0)
         {
             ShowToast(L10n.T("toast.noFilesToSave"), true);
@@ -1797,6 +1822,11 @@ public partial class MainWindow : Window
 
             case Key.Z when control:
                 UndoDelete();
+                e.Handled = true;
+                return;
+
+            case Key.A when control:
+                SelectAllEntries();
                 e.Handled = true;
                 return;
 

@@ -545,6 +545,12 @@ public partial class SettingsWindow : Window
 
         days = Math.Clamp(days, 0, 3650);
         RetentionBox.Text = days.ToString();
+        if (days == _app.Settings.RetentionDays)
+        {
+            // Enter 后再失焦会再进来一次；没变就不重复写设置和扫描历史。
+            return;
+        }
+
         _app.SetRetentionDays(days);
     }
 
@@ -586,6 +592,11 @@ public partial class SettingsWindow : Window
 
         days = Math.Clamp(days, 0, 3650);
         TrashRetentionBox.Text = days.ToString();
+        if (days == _app.Settings.TrashRetentionDays)
+        {
+            return;
+        }
+
         _app.SetTrashRetentionDays(days);
     }
 

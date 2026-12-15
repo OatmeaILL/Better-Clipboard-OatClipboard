@@ -299,7 +299,25 @@ public partial class MainWindow
         // 搜索中数据变了：命中集合作废，后台重算后再重建，界面线程不做全文扫描。
         if (!string.IsNullOrWhiteSpace(_searchText))
         {
-            StartBackgroundSearch(_searchText.Trim(), resetScroll: false);
+            // 命中集合立刻作废，避免下一次重建拿旧结果过滤新数据。
+            _searchHits = null;
+
+            // 批量操作（批量置顶 / 删除 / 导入）会连续发很多次集合通知，
+            // 合并成一拍再重算，避免 N 次全量后台扫描。
+            if (_searchRestartPending)
+            {
+                return;
+            }
+
+            _searchRestartPending = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                _searchRestartPending = false;
+                if (_ready && IsVisible && !string.IsNullOrWhiteSpace(_searchText))
+                {
+                    StartBackgroundSearch(_searchText.Trim(), resetScroll: false);
+                }
+            }));
             return;
         }
 

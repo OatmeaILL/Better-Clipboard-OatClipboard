@@ -31,10 +31,30 @@ internal sealed class CaptureService
 
     private HashSet<string> _excludedProcesses = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>暂停记录：暂停期间不捕获新内容，并使正在等待的补读作废。</summary>
-    public bool Paused { get; set; }
+    private bool _paused;
 
-    public CaptureService(HistoryStore store) => _store = store;
+    /// <summary>暂停记录：暂停期间不捕获新内容，并使正在等待的补读作废。</summary>
+    public bool Paused
+    {
+        get => _paused;
+        set
+        {
+            _paused = value;
+            if (value)
+            {
+                // 递增代次让已经排队的 120/300ms 补读失效，暂停后不再回填。
+                _captureGeneration++;
+            }
+        }
+    }
+
+    public CaptureService(HistoryStore store)
+    {
+        _store = store;
+
+        // 从记录里移除部分文件后，由这里按剩余文件重新生成缩略图。
+        _store.PreviewRefreshRequested += TryGenerateFilePreview;
+    }
 
     /// <summary>设置“排除的应用”进程名集合（不含路径，大小写不敏感，.exe 可省略）。</summary>
     public void SetExcludedProcesses(IEnumerable<string> names)
@@ -150,6 +170,7 @@ internal sealed class CaptureService
 
         var pngBytes = draft.PngBytes;
         var bitmap = draft.Bitmap;
+        var capturedUtc = draft.CapturedUtc;
 
         Task.Run(() =>
         {
@@ -198,7 +219,7 @@ internal sealed class CaptureService
             }
 
             var (bytes, hash) = task.Result;
-            OnUiThread(() => StoreImage(bytes, hash));
+            OnUiThread(() => StoreImage(bytes, hash, capturedUtc));
         }, TaskScheduler.Default);
     }
 
@@ -335,13 +356,13 @@ internal sealed class CaptureService
         return null;
     }
 
-    private void StoreImage(byte[] bytes, string hash)
+    private void StoreImage(byte[] bytes, string hash, DateTime capturedUtc)
     {
         // 先查重，避免为重复图片白白写一份缓存。
         var existing = _store.FindByHash(hash, EntryKind.Image);
         if (existing is not null)
         {
-            _store.Bump(existing);
+            _store.Bump(existing, capturedUtc);
             return;
         }
 
@@ -375,7 +396,9 @@ internal sealed class CaptureService
                     Width = result.Width,
                     Height = result.Height,
                     Bytes = bytes.LongLength,
-                    CreatedUtc = DateTime.UtcNow
+                    // 用剪贴板事件发生时的时刻，而不是后台编码完成的时刻：
+                    // 连续快速复制图片/文本时顺序才不会颠倒。
+                    CreatedUtc = capturedUtc
                 };
 
                 var stored = _store.AddOrBump(entry);

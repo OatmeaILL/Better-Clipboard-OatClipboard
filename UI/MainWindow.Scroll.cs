@@ -133,6 +133,8 @@ public partial class MainWindow
     private void CorrectScrollAnchor()
     {
         var anchor = _scrollAnchorItem;
+        // 字段可能被下一次跳转改写，回调里要用发起本次校正时的目标位置快照。
+        var anchorY = _scrollAnchorY;
         _scrollAnchorItem = null;
         if (anchor is null)
         {
@@ -153,9 +155,9 @@ public partial class MainWindow
             }
 
             var y = container.TranslatePoint(new Point(0, 0), viewer).Y;
-            if (Math.Abs(y - _scrollAnchorY) > 1.5)
+            if (Math.Abs(y - anchorY) > 1.5)
             {
-                viewer.ScrollToVerticalOffset(viewer.VerticalOffset + y - _scrollAnchorY);
+                viewer.ScrollToVerticalOffset(viewer.VerticalOffset + y - anchorY);
             }
         }));
     }
@@ -177,11 +179,20 @@ public partial class MainWindow
 
         _lastAheadPrewarm = now;
 
-        // 按比例估算当前滚到第几项。估算偏差几项无所谓：宁可多解几张，也不要到视口里再现解。
-        var start = (int)(viewer.VerticalOffset / viewer.ExtentHeight * count) - 2;
-        if (start < 0)
+        // 按固定行高从顶部累加（与 EstimateOffsetOf 同一套常量），比按比例估算准：
+        // 日期标题和条目卡片行高不同，按比例有时会预取到错误的区段。
+        var start = 0;
+        var offset = 0.0;
+        var threshold = viewer.VerticalOffset - EntryRowHeight * 2;
+        while (start < count && offset < threshold)
         {
-            start = 0;
+            offset += _listItems[start] is DayGroup ? DayHeaderRowHeight : EntryRowHeight;
+            start++;
+        }
+
+        if (start >= count)
+        {
+            return;
         }
 
         var paths = new List<string>(PrewarmCount);

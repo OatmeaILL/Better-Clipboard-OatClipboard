@@ -31,6 +31,9 @@ internal sealed class CaptureDraft
     /// <summary>大图只保留文件引用，没有复制像素副本。</summary>
     public bool ReferenceOnly;
 
+    /// <summary>读到剪贴板内容的时刻；异步编码完成入库时排序仍以它为准。</summary>
+    public DateTime CapturedUtc = DateTime.UtcNow;
+
     public ClipboardEntry ToEntry() => new()
     {
         Kind = Kind,
@@ -41,7 +44,7 @@ internal sealed class CaptureDraft
         Bytes = Bytes,
         Hash = Hash,
         IsReferenceOnly = ReferenceOnly,
-        CreatedUtc = DateTime.UtcNow
+        CreatedUtc = CapturedUtc
     };
 }
 
