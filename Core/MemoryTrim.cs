@@ -34,8 +34,6 @@ internal static class MemoryTrim
     /// <summary>取消尚未执行的回收（例如面板即将唤出）。可以从任意线程调用。</summary>
     public static void Cancel() => OnUiThread(() => _timer?.Stop());
 
-    public static void TrimNow() => OnUiThread(TrimCore);
-
     private static DispatcherTimer EnsureTimer()
     {
         if (_timer is not null)

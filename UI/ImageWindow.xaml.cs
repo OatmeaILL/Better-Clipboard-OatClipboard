@@ -230,8 +230,7 @@ public partial class ImageWindow : Window
 
                 // 画布位图已包含第一帧，静态解码结果释放掉省一份像素内存。
                 _source = null;
-                Picture.Width = gif.Width;
-                Picture.Height = gif.Height;
+                // 元素尺寸统一由 TryFit 按视口计算，这里只负责挂上画布位图。
                 Picture.Source = _gifBitmap;
                 UpdateChrome();
                 TryFit();
@@ -243,10 +242,9 @@ public partial class ImageWindow : Window
             _imageWidth = source.PixelWidth;
             _imageHeight = source.PixelHeight;
 
-            // 按像素尺寸排版，把图片自带的 DPI 元数据（照片常见 72/300 DPI）归一化：
-            // 否则 1 个像素会被当成 96/300 个 DIP，宽图会缩得很小，适配比例也对不上。
-            Picture.Width = source.PixelWidth;
-            Picture.Height = source.PixelHeight;
+            // 元素尺寸不按像素数直接铺开：那会让子元素远大于视口，
+            // WPF 会按父容器给它加一层布局裁剪，而裁剪矩形又会被 RenderTransform 一起缩放，
+            // 结果只能看到中间一块（视口尺寸 × 缩放比例）。尺寸交给 TryFit 按视口算。
             Picture.Source = source;
             UpdateChrome();
             TryFit();
@@ -305,7 +303,10 @@ public partial class ImageWindow : Window
         ScheduleNextGifFrame(delay);
     }
 
-    /// <summary>按当前窗口大小算一次"刚好放下"的比例；拖动过缩放后不再自动重算。</summary>
+    /// <summary>
+    /// 首次适配：按视口算出布局缩放，把显示比例设成"刚好放下"。
+    /// 拖动过缩放（Ctrl + 滚轮）后不再自动重算，双击才回到这一步。
+    /// </summary>
     private void TryFit()
     {
         if (!_fitPending || !HasImage)
@@ -313,11 +314,34 @@ public partial class ImageWindow : Window
             return;
         }
 
+        if (!UpdateLayoutScale())
+        {
+            return;
+        }
+
+        _fitPending = false;
+        _zoom = _fitZoom;
+        ApplyZoomScale();
+    }
+
+    /// <summary>
+    /// 按视口重新计算元素的布局尺寸：始终不超过视口，避免超大子元素被 WPF 的布局裁剪
+    /// 按缩放比例二次裁切（表现就是只看到图片中间一小块）。
+    /// 同时归一化图片自带的 DPI 元数据：1 个像素对应多少 DIP 完全由这里决定。
+    /// 返回 false 表示视口或图片尺寸还不可用。
+    /// </summary>
+    private bool UpdateLayoutScale()
+    {
+        if (_imageWidth <= 0 || _imageHeight <= 0)
+        {
+            return false;
+        }
+
         var width = Viewport.ActualWidth;
         var height = Viewport.ActualHeight;
         if (width <= 0 || height <= 0)
         {
-            return;
+            return false;
         }
 
         // 留一点边距，图片贴着窗口边缘时看不出是否已经完整显示。
@@ -325,12 +349,23 @@ public partial class ImageWindow : Window
         var availableWidth = Math.Max(1, width - margin * 2);
         var availableHeight = Math.Max(1, height - margin * 2);
 
-        _fitZoom = Math.Min(1, Math.Min(
-            availableWidth / _imageWidth,
-            availableHeight / _imageHeight));
+        _fitZoom = Math.Min(1, Math.Min(availableWidth / _imageWidth, availableHeight / _imageHeight));
+        Picture.Width = _imageWidth * _fitZoom;
+        Picture.Height = _imageHeight * _fitZoom;
+        return true;
+    }
 
-        _fitPending = false;
-        ApplyZoom(_fitZoom, null);
+    /// <summary>
+    /// 把 <see cref="_zoom"/> 落到变换上。缩放相对的是元素布局尺寸，
+    /// 所以实际倍率要除以布局缩放；这样画面上图片的大小只由像素尺寸和 _zoom 决定。
+    /// </summary>
+    private void ApplyZoomScale()
+    {
+        var scale = _fitZoom > 0 ? _zoom / _fitZoom : 1;
+        Zoom.ScaleX = scale;
+        Zoom.ScaleY = scale;
+        ClampPan();
+        UpdateStatusText();
     }
 
     /// <summary>
@@ -349,10 +384,7 @@ public partial class ImageWindow : Window
         Pan.Y = (focus.Y - center.Y) * (1 - ratio) + Pan.Y * ratio;
 
         _zoom = zoom;
-        Zoom.ScaleX = zoom;
-        Zoom.ScaleY = zoom;
-        ClampPan();
-        UpdateStatusText();
+        ApplyZoomScale();
     }
 
     /// <summary>把平移量限制在“图片至少留一部分在视口里”的范围内。</summary>
@@ -360,14 +392,15 @@ public partial class ImageWindow : Window
     {
         var viewportWidth = Viewport.ActualWidth;
         var viewportHeight = Viewport.ActualHeight;
-        if (viewportWidth <= 0 || viewportHeight <= 0 || Picture.ActualWidth <= 0)
+        if (viewportWidth <= 0 || viewportHeight <= 0 || _imageWidth <= 0)
         {
             return;
         }
 
         // 图片以视口中心为基准缩放和位移，边缘坐标 = 中心 + Pan ± 缩放后尺寸的一半。
-        var halfWidth = Picture.ActualWidth * _zoom / 2;
-        var halfHeight = Picture.ActualHeight * _zoom / 2;
+        // 画面上的尺寸只由像素尺寸与 _zoom 决定（元素布局尺寸已按布局缩放折算）。
+        var halfWidth = _imageWidth * _zoom / 2;
+        var halfHeight = _imageHeight * _zoom / 2;
 
         var maxX = viewportWidth / 2 + halfWidth - KeepVisible;
         var minX = KeepVisible - viewportWidth / 2 - halfWidth;
@@ -513,11 +546,18 @@ public partial class ImageWindow : Window
         e.Handled = true;
     }
 
-    /// <summary>窗口拉伸后重新夹一次平移量；如果首次适配因为视口还没布局而推迟，这里补上。</summary>
+    /// <summary>窗口拉伸后重新夹一次平移量；首次适配还没完成就先补上。</summary>
     private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        TryFit();
-        ClampPan();
+        if (_fitPending)
+        {
+            TryFit();
+            return;
+        }
+
+        // 已经显示过图片：只重新算布局缩放，画面上的显示尺寸保持不变。
+        UpdateLayoutScale();
+        ApplyZoomScale();
     }
 
     private void Viewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

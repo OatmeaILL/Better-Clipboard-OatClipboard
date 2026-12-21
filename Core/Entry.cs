@@ -638,9 +638,17 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
             ? TextTooltip
             : null;
 
-    /// <summary>有提示内容才启用 ToolTip，避免在图片等条目上弹出空白提示框。</summary>
+    /// <summary>
+    /// 有提示内容才启用 ToolTip，避免在图片等条目上弹出空白提示框。
+    /// 这里只按类型和内容有无判断，不去求值 <see cref="TooltipText"/>：
+    /// 那会把整段提示（最多 20 条路径 / 10 行文本）提前生成并缓存，卡片一实化就占内存。
+    /// </summary>
     [JsonIgnore]
-    public bool HasTooltip => !string.IsNullOrEmpty(TooltipText);
+    public bool HasTooltip => Kind switch
+    {
+        EntryKind.Image => false,
+        _ => HasFiles || (Kind is EntryKind.Text or EntryKind.RichText && !string.IsNullOrWhiteSpace(Text))
+    };
 
     /// <summary>
     /// 文本摘要最多只看前 2 万字符。剪贴板里可能是几百 KB 的长文，

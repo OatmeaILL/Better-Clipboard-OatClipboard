@@ -204,11 +204,10 @@ internal static class ClipboardCapture
             draft.Text = text;
 
             // 与 Windows 11 剪贴板历史保持一致：文本 + HTML 必备，RTF 只作为体积可控的补充。
-            // 小体积 RTF 保留（Word 粘贴时内嵌图片更可靠），超大 RTF 丢弃以免索引被撑爆。
-            var rtf = ReadString(data, DataFormats.Rtf, MaxRichChars);
-            var html = ReadString(data, DataFormats.Html, MaxRichChars);
-            draft.Rtf = rtf is not null && rtf.Length <= MaxStoredRtfChars ? rtf : null;
-            draft.Html = html;
+            // 小体积 RTF 保留（Word 粘贴时内嵌图片更可靠），超过 MaxStoredRtfChars 的直接丢弃，
+            // 由 HTML 保住基本格式，避免每次保存都重写几十 MB 索引。
+            draft.Rtf = ReadString(data, DataFormats.Rtf, MaxStoredRtfChars);
+            draft.Html = ReadString(data, DataFormats.Html, MaxRichChars);
             draft.Bytes = Encoding.UTF8.GetByteCount(text);
             draft.Hash = HashText(text);
             return true;
@@ -232,6 +231,21 @@ internal static class ClipboardCapture
     public static string HashBytes(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     public static string HashText(string text) => HashBytes(Encoding.UTF8.GetBytes(text));
+
+    /// <summary>
+    /// 文件类条目的去重指纹：大写路径按字典序排序后以换行连接，与选择顺序无关。
+    /// 从记录里移除文件后必须用它重算，否则裁剪过的记录会和原来的文件集共用同一个哈希。
+    /// </summary>
+    public static string HashFiles(IEnumerable<string> files)
+    {
+        var builder = new StringBuilder();
+        foreach (var file in files.OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        {
+            builder.Append(file.ToUpperInvariant()).Append('\n');
+        }
+
+        return HashText(builder.ToString());
+    }
 
     /// <summary>
     /// 按像素算哈希，而不是按编码后的字节：同一张图可能以 DIB、PNG 两种编码进来，
@@ -342,16 +356,10 @@ internal static class ClipboardCapture
         }
 
         // 去重指纹必须与顺序无关：同一批文件换个顺序复制不应产生新记录。
-        var builder = new StringBuilder();
-        foreach (var file in files.OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
-        {
-            builder.Append(file.ToUpperInvariant()).Append('\n');
-        }
-
         // 全部都是图片文件时归入图片分类，混了别的文件或文件夹才留在文件分类。
         draft.Kind = files.All(FilePreview.CanPreview) ? EntryKind.Images : EntryKind.Files;
         draft.Files = files;
-        draft.Hash = HashText(builder.ToString());
+        draft.Hash = HashFiles(files);
 
         // 单张大图哪怕没有位图副本，也只是"引用"：界面要标出来，提示里说明失效风险。
         if (files.Count == 1 && draft.Kind == EntryKind.Images && IsLargeFile(files[0]))

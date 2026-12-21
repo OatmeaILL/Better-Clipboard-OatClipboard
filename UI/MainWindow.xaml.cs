@@ -135,6 +135,10 @@ public partial class MainWindow : Window
     private bool _ready;
     private bool _isHiding;
     private bool _suppressAutoHide;
+
+    /// <summary>是否允许真正关闭窗口。只有 App 退出流程会置位。</summary>
+    private bool _allowClose;
+
     private bool _fileStateRunning;
 
     /// <summary>滚轮平滑滚动：目标位置、当前画面位置、动画起点。</summary>
@@ -2146,6 +2150,29 @@ public partial class MainWindow : Window
         };
 
         TabIndicatorShift.BeginAnimation(TranslateTransform.XProperty, animation);
+    }
+
+    /// <summary>
+    /// 面板是托盘常驻的工具窗：Alt+F4 只收起，不真正关闭。
+    /// 一旦关闭，App 里缓存的窗口实例仍指向已关闭对象，热键唤出时 EnsureHandle 会抛异常，
+    /// 面板就再也打不开了。退出程序时由 App 调 <see cref="CloseForExit"/> 放行。
+    /// </summary>
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            HideAnimated();
+        }
+
+        base.OnClosing(e);
+    }
+
+    /// <summary>真正关闭窗口。仅供 App 退出流程调用。</summary>
+    internal void CloseForExit()
+    {
+        _allowClose = true;
+        Close();
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

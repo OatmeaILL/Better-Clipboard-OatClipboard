@@ -200,7 +200,15 @@ public partial class App : Application
 
         _trayIconImage?.Dispose();
         _trayMenu?.Dispose();
-        _window?.Close();
+        _window?.CloseForExit();
+
+        // 退出后本程序不再拦截 Win+V，把资源管理器的开关还原：
+        // 否则注册表会一直留着 V，卸载或换机后系统 Win+V 永远回不来。
+        // 这里不重启资源管理器（退出提示已说明本次会话 Win+V 不可用），下次资源管理器启动时自然恢复。
+        if (_settings is not null && ExplorerHotkeys.IsWinVDisabled())
+        {
+            ExplorerHotkeys.SetWinVDisabled(false);
+        }
 
         try
         {
@@ -231,7 +239,20 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    private MainWindow EnsureWindow() => _window ??= new MainWindow(_store);
+    private MainWindow EnsureWindow()
+    {
+        if (_window is not null)
+        {
+            return _window;
+        }
+
+        var window = new MainWindow(_store);
+        // 万一窗口被别的路径关掉，清掉缓存，下次唤出重建，
+        // 而不是继续复用已关闭的实例（EnsureHandle 会直接抛异常）。
+        window.Closed += (_, _) => _window = null;
+        _window = window;
+        return window;
+    }
 
     /// <summary>设置窗口直接读写这份配置。</summary>
     public AppSettings Settings => _settings;
@@ -509,6 +530,14 @@ public partial class App : Application
     /// </summary>
     private void EnableWinVOverride()
     {
+        // 先直接试注册：不少机器上 Win+V 并没有被资源管理器占着，
+        // 这种情况既不用改注册表，也不用重启资源管理器，也不会有任何打扰。
+        if (_messageWindow?.RegisterWinV() == true)
+        {
+            ActivateWinVOverride();
+            return;
+        }
+
         var confirm = Forms.MessageBox.Show(
             L10n.T("app.winvConfirmBody"),
             L10n.T("app.winvConfirmTitle"),
@@ -536,10 +565,7 @@ public partial class App : Application
 
         if (_messageWindow?.RegisterWinV() == true)
         {
-            _settings.OverrideWinV = true;
-            _settings.Save();
-            _trayIcon?.ShowBalloonTip(
-                5000, L10n.T("app.winvTakenTitle"), L10n.T("app.winvTakenBody"), Forms.ToolTipIcon.Info);
+            ActivateWinVOverride();
             return;
         }
 
@@ -553,6 +579,18 @@ public partial class App : Application
             L10n.T("app.winvConfirmTitle"),
             Forms.MessageBoxButtons.OK,
             Forms.MessageBoxIcon.Warning);
+    }
+
+    /// <summary>接管成功后的统一收尾：落盘设置并提示。两条成功路径（免重启 / 重启后）共用。</summary>
+    private void ActivateWinVOverride()
+    {
+        _settings.OverrideWinV = true;
+        _settings.Save();
+        _trayIcon?.ShowBalloonTip(
+            5000,
+            L10n.T("app.winvTakenTitle"),
+            L10n.T("app.winvTakenBody"),
+            Forms.ToolTipIcon.Info);
     }
 
     private void DisableWinVOverride()

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO;
 using System.Windows;
+using OatClipboard.UI;
 
 namespace OatClipboard.Core;
 
@@ -278,6 +279,9 @@ internal sealed class CaptureService
 
                         if (ok)
                         {
+                            // 缩略图是按条目 id 同名重写的，先让界面缓存失效，
+                            // 否则卡片会继续显示旧图，直到程序重启。
+                            ThumbnailConverter.Invalidate(Path.Combine(AppPaths.ThumbsDir, id + ".png"));
                             OnUiThread(() => item.Entry.SetPreview(id + ".png"));
                         }
                     }).ConfigureAwait(false);
@@ -321,6 +325,8 @@ internal sealed class CaptureService
                     return;
                 }
 
+                // 同名重写缩略图前先失效界面缓存，避免卡片继续显示被移除的那张图。
+                ThumbnailConverter.Invalidate(Path.Combine(AppPaths.ThumbsDir, id + ".png"));
                 OnUiThread(() =>
                 {
                     entry.SetPreview(id + ".png");

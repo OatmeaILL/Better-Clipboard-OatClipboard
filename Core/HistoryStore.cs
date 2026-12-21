@@ -232,6 +232,10 @@ public sealed class HistoryStore
         }
     }
 
+    /// <summary>是否存在索引损坏时留下的 .bad 备份（两种索引文件都检查）。</summary>
+    private static bool HasCorruptIndexBackup() =>
+        File.Exists(AppPaths.CompressedIndexPath + ".bad") || File.Exists(AppPaths.IndexPath + ".bad");
+
     private static void BackupCorruptIndex()
     {
         try
@@ -300,16 +304,6 @@ public sealed class HistoryStore
 
         return true;
     }
-
-    /// <summary>不带类型信息的旧入口：按文本→图片→文件的顺序查，兼容已有调用。</summary>
-    public ClipboardEntry? FindByHash(string hash) =>
-        string.IsNullOrEmpty(hash)
-            ? null
-            : _byHash.TryGetValue("0:" + hash, out var entry) || 
-              _byHash.TryGetValue("1:" + hash, out entry) ||
-              _byHash.TryGetValue("2:" + hash, out entry)
-                ? entry
-                : null;
 
     public ClipboardEntry? FindByHash(string hash, EntryKind kind) =>
         string.IsNullOrEmpty(hash)
@@ -516,7 +510,13 @@ public sealed class HistoryStore
             return entry.ItemCount;
         }
 
+        var oldHash = entry.Hash;
         var left = entry.RemoveFiles(paths);
+
+        // 内容变了，去重指纹必须跟着变：否则下次复制原来的文件集合会命中这条被裁剪的记录，
+        // 新复制的文件不会出现，裁剪后的记录反而被"复活"（文件全移除时还会复活成空记录）。
+        RefreshFileHash(entry, oldHash, left);
+
         if (left == 0)
         {
             // 文件已全部移除，预览缩略图也不再对应任何内容：清掉引用与本程序缓存。
@@ -541,6 +541,34 @@ public sealed class HistoryStore
         }
 
         return left;
+    }
+
+    /// <summary>
+    /// 文件列表变化后重算去重指纹并同步哈希索引。
+    /// 已无文件时把哈希清空：空指纹不参与查找，避免同样的路径再次复制时复活一条空记录。
+    /// </summary>
+    private void RefreshFileHash(ClipboardEntry entry, string oldHash, int remaining)
+    {
+        var newHash = remaining > 0 && entry.HasFiles
+            ? ClipboardCapture.HashFiles(entry.Files!)
+            : string.Empty;
+
+        if (string.Equals(oldHash, newHash, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var oldKey = HashKey(entry.Kind, oldHash);
+        if (_byHash.TryGetValue(oldKey, out var indexed) && ReferenceEquals(indexed, entry))
+        {
+            _byHash.Remove(oldKey);
+        }
+
+        entry.Hash = newHash;
+        if (!string.IsNullOrEmpty(newHash))
+        {
+            IndexEntry(entry);
+        }
     }
 
     /// <summary>从回收站恢复一条记录。</summary>
@@ -959,6 +987,14 @@ public sealed class HistoryStore
     {
         try
         {
+            // 索引损坏时原索引被改名成 .bad：那份备份里的条目仍然引用着这些缓存文件，
+            // 当前索引里看不到它们不代表无主。剪贴板图片没有第二份，删掉就再也恢复不了。
+            if (HasCorruptIndexBackup())
+            {
+                Log.Warn("检测到损坏索引备份，已跳过无主缓存清理");
+                return;
+            }
+
             var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in _entries)
             {

@@ -63,7 +63,9 @@ public partial class MainWindow
 
         var viewer = FindListScrollViewer();
         var keepOffset = viewer?.VerticalOffset ?? 0;
-        var selected = EntryList.SelectedItem as ClipboardEntry;
+
+        // 多选也要一起记住：只恢复单个选中，会把用户刚做的 Ctrl / Shift 多选悄悄收成单选。
+        var selected = EntryList.SelectedItems.OfType<ClipboardEntry>().ToArray();
 
         StopScrollAnimation();
 
@@ -228,10 +230,15 @@ public partial class MainWindow
 
         _shownCount = positions.Count;
 
-        // 重排会让选中的条目跟着列表一起重建，这里把它找回来，键盘操作不会被打断。
-        if (selected is not null && items.Contains(selected))
+        // 重排会让选中的条目跟着列表一起重建，这里把它们找回来，键盘与批量操作不会被打断。
+        var keepSelected = selected.Where(items.Contains).ToArray();
+        if (keepSelected.Length > 0)
         {
-            EntryList.SelectedItem = selected;
+            EntryList.SelectedItems.Clear();
+            foreach (var item in keepSelected)
+            {
+                EntryList.SelectedItems.Add(item);
+            }
         }
 
         if (viewer is not null && (!incremental || resetByApply))

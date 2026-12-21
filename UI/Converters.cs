@@ -154,6 +154,35 @@ public sealed class ThumbnailConverter
         }
     }
 
+    /// <summary>
+    /// 让某个路径的缓存失效。缩略图会按条目 id 同名重写（从记录里移除文件后重新生成），
+    /// 不失效的话卡片会一直显示旧图，直到程序重启。
+    /// </summary>
+    public static void Invalidate(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        lock (Cache)
+        {
+            if (!Cache.TryGetValue(path, out var entry))
+            {
+                return;
+            }
+
+            if (entry.Node is { } node)
+            {
+                Recency.Remove(node);
+            }
+
+            entry.Node = null;
+            Cache.Remove(path);
+            _cachedBytes -= entry.Bytes;
+        }
+    }
+
     private static readonly Dictionary<string, Task<ImageSource?>> Loading =
         new(StringComparer.OrdinalIgnoreCase);
 

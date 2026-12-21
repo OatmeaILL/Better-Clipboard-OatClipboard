@@ -152,6 +152,15 @@ internal static class SafeFile
         {
             try
             {
+                // 目标文件夹就在源文件夹内部（例如把 A 另存到 A）时，递归会把刚创建的目标目录
+                // 也当成子目录继续复制，层层嵌套直到路径超长、磁盘被写满。直接拒绝这一项。
+                if (Directory.Exists(source) && IsSameOrInside(targetDirectory, source))
+                {
+                    failed++;
+                    Log.Warn("另存跳过：目标文件夹位于源文件夹内部");
+                    continue;
+                }
+
                 string name;
                 if (Directory.Exists(source))
                 {
@@ -249,6 +258,31 @@ internal static class SafeFile
                 failed++;
                 Log.Error("读取源文件夹失败", ex);
             }
+        }
+    }
+
+    /// <summary>candidate 是否就是 root 本身或位于 root 之下（按完整路径比较，忽略大小写）。</summary>
+    private static bool IsSameOrInside(string candidate, string root)
+    {
+        try
+        {
+            var full = Path.GetFullPath(candidate);
+            var basePath = Path.GetFullPath(root);
+            if (full.Equals(basePath, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var prefix = basePath.EndsWith(Path.DirectorySeparatorChar)
+                ? basePath
+                : basePath + Path.DirectorySeparatorChar;
+
+            return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // 路径非法时按"不在内部"处理，让正常复制流程去报具体的失败原因。
+            return false;
         }
     }
 
