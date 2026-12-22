@@ -192,7 +192,13 @@ internal static class ScreenPlacement
 
         if (TryGetWorkArea(referenceRect.Left, referenceRect.Top, out var work))
         {
-            x = Clamp(x, work.Left, work.Right - self.Width);
+            // 右侧放不下时优先摆到参考窗口左侧，而不是直接压回参考窗口上面。
+            if (x + self.Width > work.Right)
+            {
+                var left = referenceRect.Left - gap - self.Width;
+                x = left >= work.Left ? left : Clamp(x, work.Left, work.Right - self.Width);
+            }
+
             y = Clamp(y, work.Top, work.Bottom - self.Height);
         }
 

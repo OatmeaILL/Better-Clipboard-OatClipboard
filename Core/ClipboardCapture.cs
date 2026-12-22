@@ -600,7 +600,7 @@ internal static class ClipboardCapture
         {
             var bytes = data.GetData(PngFormat, true) switch
             {
-                Stream stream => ReadAll(stream),
+                Stream stream => ReadAll(stream, MaxImageBytes + 1),
                 byte[] array => array,
                 _ => null
             };
@@ -618,6 +618,13 @@ internal static class ClipboardCapture
             if (bytes.LongLength > MaxImageBytes)
             {
                 Log.Warn($"图片过大（{bytes.LongLength} 字节），已忽略");
+                return null;
+            }
+
+            if (!ImageBlobs.HasPngEnd(bytes))
+            {
+                // 来源还没把 PNG 写完（或流被截断）：不当作成功，交给补读或回退到其它图片格式。
+                Log.Warn("PNG 数据不完整，等待重试");
                 return null;
             }
 
@@ -687,7 +694,7 @@ internal static class ClipboardCapture
                 bool flag => !flag,
                 int number => number == 0,
                 uint number => number == 0,
-                Stream stream => ReadAll(stream) is { Length: > 0 } bytes && bytes.All(b => b == 0),
+                Stream stream => ReadAll(stream, 64) is { Length: > 0 } bytes && bytes.All(b => b == 0),
                 byte[] bytes => bytes.Length > 0 && bytes.All(b => b == 0),
                 _ => false
             };
@@ -698,44 +705,67 @@ internal static class ClipboardCapture
         }
     }
 
-    private static byte[] ReadAll(Stream stream)
+    /// <summary>
+    /// 读取流全部字节，超过 maxBytes 直接返回 null（避免异常大的流在 UI 线程一次性分配内存）。
+    /// </summary>
+    private static byte[]? ReadAll(Stream stream, long maxBytes)
     {
+        if (maxBytes <= 0)
+        {
+            maxBytes = 1;
+        }
+
         // 已知长度时一次性分配精确数组，避免 MemoryStream 扩容 + ToArray 的双份拷贝
         // （PNG 上限 64 MB，原来峰值会瞬时多分配一倍）。
         if (stream.CanSeek)
         {
             var remaining = stream.Length - stream.Position;
-            if (remaining >= 0 && remaining <= int.MaxValue)
+            if (remaining < 0 || remaining > maxBytes || remaining > int.MaxValue)
             {
-                if (remaining == 0)
-                {
-                    return Array.Empty<byte>();
-                }
-
-                var exact = new byte[remaining];
-                var read = 0;
-                while (read < exact.Length)
-                {
-                    var count = stream.Read(exact, read, exact.Length - read);
-                    if (count <= 0)
-                    {
-                        break;
-                    }
-
-                    read += count;
-                }
-
-                if (read != exact.Length)
-                {
-                    Array.Resize(ref exact, read);
-                }
-
-                return exact;
+                return null;
             }
+
+            if (remaining == 0)
+            {
+                return Array.Empty<byte>();
+            }
+
+            var exact = new byte[remaining];
+            var read = 0;
+            while (read < exact.Length)
+            {
+                var count = stream.Read(exact, read, exact.Length - read);
+                if (count <= 0)
+                {
+                    break;
+                }
+
+                read += count;
+            }
+
+            if (read != exact.Length)
+            {
+                Array.Resize(ref exact, read);
+            }
+
+            return exact;
         }
 
         using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
+        var chunk = new byte[81920];
+        long total = 0;
+        int readCount;
+        while ((readCount = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            total += readCount;
+            if (total > maxBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, readCount);
+        }
+
         return buffer.ToArray();
     }
 

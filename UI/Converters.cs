@@ -426,11 +426,12 @@ public sealed class FileIconConverter : IValueConverter
         }
 
         ImageSource? large = null;
+        object? item = null;
 
         try
         {
             var iid = typeof(IShellItemImageFactory).GUID;
-            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var item);
+            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out item);
             if (item is IShellItemImageFactory factory)
             {
                 var flags = SIIGBF.IconOnly | SIIGBF.BiggerSizeOk;
@@ -453,6 +454,21 @@ public sealed class FileIconConverter : IValueConverter
         catch
         {
             // Shell 拿不到就退回小图标，至少不会崩。
+        }
+        finally
+        {
+            // 及时释放 Shell COM 对象，不依赖 GC 终结，翻页浏览大量文件时内存不会堆积。
+            if (item is not null)
+            {
+                try
+                {
+                    Marshal.FinalReleaseComObject(item);
+                }
+                catch
+                {
+                    // 释放失败忽略，不影响图标显示。
+                }
+            }
         }
 
         if (large is null)

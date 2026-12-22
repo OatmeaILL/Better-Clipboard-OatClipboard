@@ -79,8 +79,8 @@ Language, theme, shortcut, run at login, Win+V takeover, and cleanup are grouped
 
 | Download | Size | Needs .NET 10 |
 |---|---|---|
-| `OatClipboard-0.4.0-win-x64.zip` | 241 KB | Yes |
-| `OatClipboard-0.4.0-win-x64-portable.exe` | 66 MB | No |
+| `OatClipboard-0.5.1-win-x64.zip` | 208 KB | Yes |
+| `OatClipboard-0.5.1-win-x64-portable.exe` | 66 MB | No |
 
 Both packages do the same thing; the 66 MB one bundles the runtime.
 
@@ -88,13 +88,21 @@ Extract anywhere writable. History lives in `data\` beside the exe, so `C:\Progr
 
 ### Installing the runtime
 
-The 241 KB package needs the .NET 10 runtime on the machine:
+The 208 KB package needs the .NET 10 runtime on the machine:
 
 ```powershell
 winget install Microsoft.DotNet.DesktopRuntime.10
 ```
 
 Or get it from the [.NET 10 downloads](https://dotnet.microsoft.com/download/dotnet/10.0) page — Windows x64, Desktop Runtime.
+
+### Compatibility notes
+
+- Supports **Windows 10 (1607 / 1809 / 21H2 LTSC or Enterprise)** and **Windows 11**, 64-bit only. Consumer Windows 10 Home / Pro 22H2 generally works too, but that OS version is past Microsoft's support window.
+- The published packages target `win-x64` and will not run on 32-bit Windows 10; publish `win-arm64` for ARM64 devices, or `win-x86` for 32-bit systems.
+- The self-contained single file extracts native dependencies to `%TEMP%` on first run. In managed environments that block execution from temp, use the framework-dependent package with the .NET 10 Desktop Runtime, or point `DOTNET_BUNDLE_EXTRACT_BASE_DIR` to a writable, executable directory.
+- Windows 10 may lack the WebP image extension by default. When it is missing, WebP previews fall back to a file icon or show a decode failure message; other image formats are unaffected.
+- `PerMonitorV2` DPI awareness is declared, so multi-monitor setups with mixed scaling render at each monitor's DPI.
 
 ## Build
 
@@ -118,7 +126,7 @@ dotnet publish -c Release -r win-x64 --self-contained `
 
 Use `-r win-arm64` on ARM devices.
 
-The app itself is 450 KB with no NuGet packages.
+The app itself is about 480 KB with no NuGet packages.
 
 ## Data
 

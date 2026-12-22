@@ -43,6 +43,9 @@ internal sealed class MessageWindow : IDisposable
 
     public event Action? WinVPressed;
 
+    /// <summary>当前会话是否真的注册上了 Win+V（注册表里设置过不代表本次已生效）。</summary>
+    public bool WinVRegistered => _winVRegistered;
+
     public bool RegisterHotkey(HotkeyPreset preset)
     {
         UnregisterHotkey();

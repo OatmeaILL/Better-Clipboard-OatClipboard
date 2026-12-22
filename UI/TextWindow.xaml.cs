@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using OatClipboard.Core;
@@ -46,7 +45,7 @@ public partial class TextWindow : Window
 
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(2) };
 
-    private readonly DateTime _shownAt = DateTime.UtcNow;
+    private DateTime _shownAt = DateTime.MaxValue;
 
     public TextWindow(string title, string text)
     {
@@ -153,38 +152,8 @@ public partial class TextWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (PerformanceMode.Enabled || !AnimationHelper.AnimationsEnabled)
-        {
-            RootShift.X = 0;
-            Root.Opacity = 1;
-            return;
-        }
-
-        // 从主窗口右侧平滑滑入，而不是直接跳出来。
-        RootShift.X = SlideInOffset;
-        Root.Opacity = 0;
-
-        var slide = new DoubleAnimation(SlideInOffset, 0, TimeSpan.FromMilliseconds(260))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        slide.Smooth();
-        slide.Completed += (_, _) =>
-        {
-            RootShift.BeginAnimation(TranslateTransform.XProperty, null);
-            RootShift.X = 0;
-        };
-
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
-        fade.Smooth();
-        fade.Completed += (_, _) =>
-        {
-            Root.BeginAnimation(OpacityProperty, null);
-            Root.Opacity = 1;
-        };
-
-        RootShift.BeginAnimation(TranslateTransform.XProperty, slide);
-        Root.BeginAnimation(OpacityProperty, fade);
+        _shownAt = DateTime.UtcNow;
+        AnimationHelper.PlaySlideIn(RootShift, Root, SlideInOffset);
     }
 
     private void Pin_Click(object sender, RoutedEventArgs e)

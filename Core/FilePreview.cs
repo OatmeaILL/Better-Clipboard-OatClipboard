@@ -15,6 +15,12 @@ internal static class FilePreview
     /// <summary>超过这个体积的源文件不做预览，避免解一张几亿像素的图把内存撑爆。</summary>
     private const long MaxSourceBytes = 32L * 1024 * 1024;
 
+    /// <summary>
+    /// 单张图片允许解码的最大像素数。文件体积小不代表像素少：高压缩比的 PNG/TIFF
+    /// 可以远小于体积上限却解出上亿像素（Bgra32 下每 64MP 约 256 MB）。
+    /// </summary>
+    private const long MaxSourcePixels = 64_000_000;
+
     private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".ico"
@@ -57,7 +63,12 @@ internal static class FilePreview
     /// 只读解码一张图片并按最长边缩小，失败返回 false。可在后台线程调用。
     /// maxBytes 默认沿用缩略图的上限；图片预览器可以放宽，但仍要挡住异常大的文件。
     /// </summary>
-    public static bool TryDecode(string sourcePath, int maxSide, out BitmapSource image, long maxBytes = MaxSourceBytes)
+    public static bool TryDecode(
+        string sourcePath,
+        int maxSide,
+        out BitmapSource image,
+        long maxBytes = MaxSourceBytes,
+        long maxPixels = MaxSourcePixels)
     {
         image = null!;
 
@@ -83,6 +94,13 @@ internal static class FilePreview
         var height = frame.PixelHeight;
         if (width <= 0 || height <= 0)
         {
+            return false;
+        }
+
+        if ((long)width * height > maxPixels)
+        {
+            // 日志不写用户文件路径，只记录尺寸事实。
+            Log.Warn($"图片像素尺寸过大，已跳过预览：{width}×{height}");
             return false;
         }
 

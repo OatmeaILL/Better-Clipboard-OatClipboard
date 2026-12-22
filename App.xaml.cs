@@ -136,11 +136,7 @@ public partial class App : Application
         }
     }
 
-    /// <summary>
-    /// 界面异常时记录日志并保持托盘存活，避免因为一条数据渲染失败就让整个程序消失。
-    /// 进程级异常无法恢复，只记录。
-    /// </summary>
-    /// <summary>拖放位图时会在临时目录留 PNG，只清一天前的，避免无限堆积。</summary>
+    /// <summary>拖放位图时会在 data\drag 留 PNG，只清一天前的，避免无限堆积。</summary>
     private static void CleanDragCache()
     {
         try
@@ -167,6 +163,10 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// 界面异常时记录日志并保持托盘存活，避免因为一条数据渲染失败就让整个程序消失。
+    /// 进程级异常无法恢复，只记录。
+    /// </summary>
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         Log.Error("界面线程未处理异常", e.Exception);
@@ -202,10 +202,12 @@ public partial class App : Application
         _trayMenu?.Dispose();
         _window?.CloseForExit();
 
-        // 退出后本程序不再拦截 Win+V，把资源管理器的开关还原：
-        // 否则注册表会一直留着 V，卸载或换机后系统 Win+V 永远回不来。
-        // 这里不重启资源管理器（退出提示已说明本次会话 Win+V 不可用），下次资源管理器启动时自然恢复。
-        if (_settings is not null && ExplorerHotkeys.IsWinVDisabled())
+        // 用户开启接管且程序会开机自启时保留注册表里的 DisabledHotkeys 设置：
+        // 否则下次登录时资源管理器会先占回 Win+V，本程序启动时注册失败，接管就永久断了。
+        // 只有关闭了接管，或没有开机自启（下次登录已无程序接管）时才还原注册表，
+        // 避免系统 Win+V 长期失效。当前会话不重启资源管理器，退出提示已说明这一点。
+        if (_settings is not null && ExplorerHotkeys.IsWinVDisabled() &&
+            (!_settings.OverrideWinV || !StartupManager.IsEnabled))
         {
             ExplorerHotkeys.SetWinVDisabled(false);
         }
@@ -326,6 +328,12 @@ public partial class App : Application
             }
 
             var added = _store.MergeImported(list, out var skipped);
+            if (added > 0)
+            {
+                // 导入可能让条目数/缓存体积超过上限：立刻按规则淘汰，而不是等下一条复制触发。
+                _store.EnforceLimits();
+            }
+
             return (true, added, skipped);
         }
         catch (Exception ex)
@@ -435,6 +443,9 @@ public partial class App : Application
     /// <summary>设置窗口是否已经打开。</summary>
     public bool HasSettingsWindow => _settingsWindow is not null;
 
+    /// <summary>当前会话是否真的接管着 Win+V。</summary>
+    public bool IsWinVTaken => _messageWindow?.WinVRegistered == true;
+
     /// <summary>
     /// 打开设置窗口；已经打开就只是激活它。必须在界面线程调用。
     /// anchor 是参照窗口句柄：给了就摆到它右侧（和文本预览、缩略图窗一致），不给就居中。
@@ -443,6 +454,13 @@ public partial class App : Application
     {
         if (_settingsWindow is not null)
         {
+            // 已打开时也要登记新的关闭回调：调用方（主面板）可能为这次激活补了一次子窗口计数，
+            // 窗口关闭时要按同样的次数归还，否则主面板的自动收起会被永久抑制。
+            if (onClosed is not null)
+            {
+                _settingsWindow.Closed += (_, _) => onClosed();
+            }
+
             _settingsWindow.Activate();
             return;
         }
@@ -494,16 +512,15 @@ public partial class App : Application
             return;
         }
 
-        // 常见原因：资源管理器还没释放 Win+V（注册表开关未生效或未重启资源管理器）。
-        // 如果注册表里已经被上次运行禁用了，顺手恢复，避免程序没接管却让系统 Win+V 一直失效。
+        // 启动注册失败的常见原因：资源管理器还占着 Win+V（注册表开关未生效/未重启资源管理器），
+        // 或其它程序临时占用。这里不覆盖用户保存的偏好设置（OverrideWinV 保持原值），
+        // 下次启动继续尝试；界面按实际注册结果展示开关状态，并提示用户到设置里重新开启。
         if (ExplorerHotkeys.IsWinVDisabled())
         {
             ExplorerHotkeys.SetWinVDisabled(false);
             Log.Warn("启动接管 Win+V 失败，已恢复资源管理器的 Win+V 注册表开关");
         }
 
-        _settings.OverrideWinV = false;
-        _settings.Save();
         _trayIcon?.ShowBalloonTip(
             6000,
             L10n.T("app.winvNotTakenTitle"),
@@ -511,15 +528,15 @@ public partial class App : Application
             Forms.ToolTipIcon.Info);
     }
 
-    public void SetOverrideWinV(bool enabled)
+    public async Task SetOverrideWinV(bool enabled)
     {
         if (enabled)
         {
-            EnableWinVOverride();
+            await EnableWinVOverride();
         }
         else
         {
-            DisableWinVOverride();
+            await DisableWinVOverride();
         }
     }
 
@@ -528,7 +545,7 @@ public partial class App : Application
     /// 唯一干净的做法是用 Explorer 的 DisabledHotkeys 开关把它释放出来，重启资源管理器后再注册。
     /// 这一步会关闭已打开的文件夹窗口，所以必须先征得用户同意。
     /// </summary>
-    private void EnableWinVOverride()
+    private async Task EnableWinVOverride()
     {
         // 先直接试注册：不少机器上 Win+V 并没有被资源管理器占着，
         // 这种情况既不用改注册表，也不用重启资源管理器，也不会有任何打扰。
@@ -561,7 +578,7 @@ public partial class App : Application
         }
 
         Log.Info("已禁用资源管理器的 Win+V，准备重启资源管理器");
-        ExplorerHotkeys.RestartExplorer();
+        await ExplorerHotkeys.RestartExplorerAsync();
 
         if (_messageWindow?.RegisterWinV() == true)
         {
@@ -593,7 +610,7 @@ public partial class App : Application
             Forms.ToolTipIcon.Info);
     }
 
-    private void DisableWinVOverride()
+    private async Task DisableWinVOverride()
     {
         _messageWindow?.UnregisterWinV();
         _settings.OverrideWinV = false;
@@ -614,11 +631,12 @@ public partial class App : Application
 
         if (confirm != Forms.DialogResult.Yes)
         {
+            _trayIcon?.ShowBalloonTip(5000, L10n.T("app.winvStoppedTitle"), L10n.T("app.winvStoppedKeptBody"), Forms.ToolTipIcon.Info);
             return;
         }
 
         ExplorerHotkeys.SetWinVDisabled(false);
-        ExplorerHotkeys.RestartExplorer();
+        await ExplorerHotkeys.RestartExplorerAsync();
         _trayIcon?.ShowBalloonTip(4000, L10n.T("app.winvStoppedTitle"), L10n.T("app.restoredBody"), Forms.ToolTipIcon.Info);
     }
 
@@ -692,7 +710,8 @@ public partial class App : Application
             }
 
             _hotkey = candidate;
-            if (persist || candidate != preferred)
+            // 启动时的临时回退不覆盖用户保存的首选组合：被别的软件临时占用不应永久改掉设置。
+            if (persist)
             {
                 _settings.Hotkey = candidate.ToId();
                 _settings.Save();
@@ -792,7 +811,7 @@ public partial class App : Application
         {
             // 接管 Win+V 时，注册表会一直禁用系统快捷键。
             // 退出后程序不在，Win+V 就没有响应了，这里必须提醒，避免用户以为键盘坏了。
-            if (_settings.OverrideWinV)
+            if (IsWinVTaken)
             {
                 var result = Forms.MessageBox.Show(
                     L10n.T("app.exitBody"),

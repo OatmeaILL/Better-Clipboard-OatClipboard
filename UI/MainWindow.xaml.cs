@@ -295,9 +295,19 @@ public partial class MainWindow : Window
     {
         ApplyLanguage();
 
+        // 先静默失效全部条目的本地化缓存（包括折叠日期里的），再只对列表里实际存在的
+        // 条目发属性通知，避免上千条历史各触发十几次 PropertyChanged。
         foreach (var entry in _store.Entries)
         {
-            entry.InvalidateLocalizedText();
+            entry.InvalidateLocalizedText(notify: false);
+        }
+
+        foreach (var item in _listItems)
+        {
+            if (item is ClipboardEntry entry)
+            {
+                entry.InvalidateLocalizedText(notify: true);
+            }
         }
 
         RebuildList();
@@ -452,13 +462,7 @@ public partial class MainWindow : Window
         if (_isHiding)
         {
             // 退场途中又被唤出：把变换和透明度复位到"可见"状态，不要重新走一遍入场。
-            _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
-            _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
-            _panelShift.X = 0;
-            _panelShift.Y = 0;
-            Panel.BeginAnimation(OpacityProperty, null);
-            Panel.Opacity = 1;
-            Panel.CacheMode = null;
+            ResetPanelVisuals();
             _isHiding = false;
             Activate();
             FocusList();
@@ -557,50 +561,17 @@ public partial class MainWindow : Window
         // 位移期间用位图缓存，避免每帧重绘阴影和文字导致掉帧。
         Panel.CacheMode = new BitmapCache();
 
-        if (edge == ScreenPlacement.ExitEdge.None)
-        {
-            // 非贴边：向下 14px + 淡出，150ms 内完成。
-            var sink = new DoubleAnimation(0, SinkOffset, TimeSpan.FromMilliseconds(150))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-            };
-            sink.Smooth();
-
-            // 退场用 120 帧而不是满刷新率：窗口整体 Opacity 走分层窗口，
-            // 频率太高会和 DWM 合成错位、隐藏后残留旧表面（黑框）。
-            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
-            fade.Smooth(AnimationHelper.ExitFrameRate);
-
-            var finished = 0;
-            void OnDone()
-            {
-                // 两个动画各自 Complete 一次，只处理第一次。
-                if (Interlocked.Exchange(ref finished, 1) == 1)
-                {
-                    return;
-                }
-
-                FinishHide();
-            }
-
-            sink.Completed += (_, _) => OnDone();
-            fade.Completed += (_, _) => OnDone();
-
-            _panelShift.BeginAnimation(TranslateTransform.YProperty, sink);
-            Panel.BeginAnimation(OpacityProperty, fade);
-            return;
-        }
-
-        // 贴边：朝对应方向移出工作区。距离已经算到屏幕外。
-        // 同时叠加整体淡出——改成不透明窗口后，窗口底色不会跟着 Panel 的位移走，
-        // 只移动内容会在原地留下一个空的深色矩形。
-        var target = edge is ScreenPlacement.ExitEdge.Top or ScreenPlacement.ExitEdge.Left
-            ? -distance
-            : distance;
-
+        // 非贴边只向下轻移 SinkOffset；贴边朝该方向移出工作区，distance 已算到屏幕外。
         var property = edge is ScreenPlacement.ExitEdge.Left or ScreenPlacement.ExitEdge.Right
             ? TranslateTransform.XProperty
             : TranslateTransform.YProperty;
+
+        var target = edge switch
+        {
+            ScreenPlacement.ExitEdge.None => SinkOffset,
+            ScreenPlacement.ExitEdge.Top or ScreenPlacement.ExitEdge.Left => -distance,
+            _ => distance
+        };
 
         var slide = new DoubleAnimation(0, target, TimeSpan.FromMilliseconds(150))
         {
@@ -608,14 +579,16 @@ public partial class MainWindow : Window
         };
         slide.Smooth();
 
-        // 同上：位移可以高帧率，整体淡出保持 120 帧，避免隐藏后残留窗口表面。
-        var edgeFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
-        edgeFade.Smooth(AnimationHelper.ExitFrameRate);
+        // 位移之外必须同时整体淡出：窗口底色不跟着 Panel 位移走，只移动内容会在原地留下空的深色矩形。
+        // 退场固定 120 帧而不是满刷新率——Opacity 走分层窗口，频率太高会和 DWM 合成错位、隐藏后残留旧表面（黑框）。
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
+        fade.Smooth(AnimationHelper.ExitFrameRate);
 
-        var edgeFinished = 0;
-        void OnEdgeDone()
+        // 两个动画各自 Complete 一次，只处理第一次。
+        var finished = 0;
+        void OnDone()
         {
-            if (Interlocked.Exchange(ref edgeFinished, 1) == 1)
+            if (Interlocked.Exchange(ref finished, 1) == 1)
             {
                 return;
             }
@@ -623,11 +596,11 @@ public partial class MainWindow : Window
             FinishHide();
         }
 
-        slide.Completed += (_, _) => OnEdgeDone();
-        edgeFade.Completed += (_, _) => OnEdgeDone();
+        slide.Completed += (_, _) => OnDone();
+        fade.Completed += (_, _) => OnDone();
 
         _panelShift.BeginAnimation(property, slide);
-        Panel.BeginAnimation(OpacityProperty, edgeFade);
+        Panel.BeginAnimation(OpacityProperty, fade);
     }
 
     private void FinishHide()
@@ -636,22 +609,26 @@ public partial class MainWindow : Window
 
         // 先隐藏，再清理状态。窗口还在屏幕上时改这些属性，DWM 会把旧表面重新画出来。
         Hide();
-
-        _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
-        _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
-        _panelShift.X = 0;
-        _panelShift.Y = 0;
-
-        // 窗口本身从来不改透明度，这里只把内容层复位，供下次显示使用。
-        Panel.BeginAnimation(OpacityProperty, null);
-        Panel.Opacity = 1;
-
-        Panel.CacheMode = null;
+        ResetPanelVisuals();
         _isHiding = false;
 
         // 面板收起、且没有子窗口时，过一会儿把闲置的工作集还给系统。
         // 复制大图会瞬时占几十 MB（位图 + 编码缓冲），不给回去的话任务管理器里会一直虚高。
         MemoryTrim.ScheduleLater(() => !IsVisible && _openChildCount == 0);
+    }
+
+    /// <summary>把内容层复位到"可见"状态：位移归零、不透明度 1、去掉退场期间的位图缓存。</summary>
+    private void ResetPanelVisuals()
+    {
+        _panelShift.BeginAnimation(TranslateTransform.XProperty, null);
+        _panelShift.BeginAnimation(TranslateTransform.YProperty, null);
+        _panelShift.X = 0;
+        _panelShift.Y = 0;
+
+        // 窗口本身从来不改透明度，这里只复位内容层。
+        Panel.BeginAnimation(OpacityProperty, null);
+        Panel.Opacity = 1;
+        Panel.CacheMode = null;
     }
 
     public void RequestClear()
@@ -890,10 +867,20 @@ public partial class MainWindow : Window
         }
 
         _suppressAutoHide = false;
-        if (IsVisible)
+        if (!IsVisible)
         {
-            ScreenPlacement.MakeTopmost(new WindowInteropHelper(this).Handle);
+            return;
         }
+
+        // 子窗口关闭/自动退场时，如果前台已经不是本程序的窗口（用户点去了桌面或别的程序），
+        // 主面板不应再以置顶状态留在屏幕上。
+        if (!InputSender.IsOwnProcessWindow(InputSender.GetForeground()))
+        {
+            HideAnimated();
+            return;
+        }
+
+        ScreenPlacement.MakeTopmost(new WindowInteropHelper(this).Handle);
     }
 
     /// <summary>同一个条目的查看器只保留一个，重复右键时激活已经打开的那个。</summary>
@@ -1303,13 +1290,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var menu = new ContextMenu
-        {
-            Style = (Style)FindResource("ContextMenuStyle"),
-            PlacementTarget = target,
-            Placement = placement,
-            DataContext = entry
-        };
+        var menu = CreateMenu(target, placement, entry);
 
         menu.Items.Add(CreateMenuItem(L10n.T("menu.copy"), () => CopyEntry(entry)));
 
@@ -1417,19 +1398,7 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.Manual
         };
 
-        RegisterChild(key, window);
-
-        // 先拿到句柄摆到主窗口右侧再显示，避免窗口先出现在别处再跳过来。
-        var handle = new WindowInteropHelper(window).EnsureHandle();
-        ScreenPlacement.PlaceRightOf(handle, new WindowInteropHelper(this).Handle, 6);
-        ScreenPlacement.MakeNonTopmost(handle);
-
-        KeepOpenForChild();
-        window.Show();
-
-        // Show 之后 WPF 会重新调整一次 Z 序，这里再取消一次置顶，确保它只是普通窗口。
-        ScreenPlacement.MakeNonTopmost(handle);
-        window.Activate();
+        ShowChild(key, window, new WindowInteropHelper(this).Handle);
     }
 
     /// <summary>弹出缩略图预览窗口：默认只加载前一批，点省略号继续往下加载。</summary>
@@ -1446,18 +1415,36 @@ public partial class MainWindow : Window
             return;
         }
 
-        var window = new GalleryWindow(entry, _store.Settings.PreviewBatchSize, _store, _targetWindow, ShowImagePreview)
+        var window = new GalleryWindow(
+            entry,
+            _store.Settings.PreviewBatchSize,
+            _store,
+            _targetWindow,
+            (path, title, owner) => ShowImagePreview(path, title, owner))
         {
             WindowStartupLocation = WindowStartupLocation.Manual
         };
 
+        ShowChild(key, window, new WindowInteropHelper(this).Handle);
+    }
+
+    /// <summary>
+    /// 子窗口统一开启流程：登记 → 摆到 anchor 右侧 → 让出置顶 → 显示。
+    /// 同一 key 的重复请求由调用方的 <see cref="TryActivateChild"/> 拦截。
+    /// </summary>
+    private void ShowChild(string key, Window window, IntPtr anchor)
+    {
         RegisterChild(key, window);
 
+        // 先拿到句柄摆到右侧再显示，避免窗口先出现在别处再跳过来。
         var handle = new WindowInteropHelper(window).EnsureHandle();
-        ScreenPlacement.PlaceRightOf(handle, new WindowInteropHelper(this).Handle, 6);
+        ScreenPlacement.PlaceRightOf(handle, anchor, 6);
+        ScreenPlacement.MakeNonTopmost(handle);
 
         KeepOpenForChild();
         window.Show();
+
+        // Show 之后 WPF 会重新调整一次 Z 序，这里再取消一次置顶，确保它只是普通窗口。
         ScreenPlacement.MakeNonTopmost(handle);
         window.Activate();
     }
@@ -1467,13 +1454,7 @@ public partial class MainWindow : Window
     /// 预览窗设成它的 Owner，自然压在它上面并随它一起关闭。
     /// 同一个文件只保留一个预览窗，重复请求时激活已经打开的那个。
     /// </summary>
-    private Window? ShowImagePreview(string path, string title, Window owner) =>
-        OpenImagePreview(path, title, owner, null);
-
-    private Window? ShowImagePreview(string path, string title, Window owner, Func<string>? titleProvider) =>
-        OpenImagePreview(path, title, owner, titleProvider);
-
-    private Window? OpenImagePreview(string path, string title, Window owner, Func<string>? titleProvider)
+    private Window? ShowImagePreview(string path, string title, Window owner, Func<string>? titleProvider = null)
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
@@ -1492,16 +1473,7 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.Manual
         };
 
-        RegisterChild(key, window);
-
-        var handle = new WindowInteropHelper(window).EnsureHandle();
-        var anchor = new WindowInteropHelper(owner).Handle;
-        ScreenPlacement.PlaceRightOf(handle, anchor, 6);
-
-        KeepOpenForChild();
-        window.Show();
-        ScreenPlacement.MakeNonTopmost(handle);
-        window.Activate();
+        ShowChild(key, window, new WindowInteropHelper(owner).Handle);
         return window;
     }
 
@@ -1517,10 +1489,10 @@ public partial class MainWindow : Window
 
         if (app.HasSettingsWindow)
         {
-            // 已经开着，只把它拉到前面。面板可能刚被热键重新唤出成置顶状态，这里再让一次位。
-            _suppressAutoHide = true;
-            ScreenPlacement.MakeNonTopmost(handle);
-            app.ShowSettings();
+            // 已经开着，只把它拉到前面。面板可能刚被热键重新唤出成置顶状态，这里再让一次位；
+            // 同时统一走子窗口计数，保证设置窗关闭时主面板能恢复置顶与自动收起。
+            KeepOpenForChild();
+            app.ShowSettings(ReleaseChildSlot, handle);
             return;
         }
 
@@ -1531,13 +1503,7 @@ public partial class MainWindow : Window
     /// <summary>回收站里的卡片只提供"恢复 / 彻底删除"两个动作。</summary>
     private void ShowTrashMenu(ClipboardEntry entry, FrameworkElement target, PlacementMode placement)
     {
-        var menu = new ContextMenu
-        {
-            Style = (Style)FindResource("ContextMenuStyle"),
-            PlacementTarget = target,
-            Placement = placement,
-            DataContext = entry
-        };
+        var menu = CreateMenu(target, placement, entry);
 
         menu.Items.Add(CreateMenuItem(L10n.T("menu.restore"), () => RestoreEntry(entry)));
         menu.Items.Add(CreateMenuItem(L10n.T("menu.purge"), () => PurgeEntry(entry)));
@@ -1559,12 +1525,7 @@ public partial class MainWindow : Window
     /// <summary>多选后的批量操作菜单：普通视图可批量置顶 / 移入回收站，回收站可批量恢复 / 彻底删除。</summary>
     private void ShowBatchMenu(List<ClipboardEntry> entries, FrameworkElement target, PlacementMode placement)
     {
-        var menu = new ContextMenu
-        {
-            Style = (Style)FindResource("ContextMenuStyle"),
-            PlacementTarget = target,
-            Placement = placement
-        };
+        var menu = CreateMenu(target, placement);
 
         if (IsTrashView)
         {
@@ -1668,6 +1629,16 @@ public partial class MainWindow : Window
         item.Click += (_, _) => action();
         return item;
     }
+
+    /// <summary>统一样式的右键菜单，三个入口（条目 / 批量 / 回收站）共用。</summary>
+    private ContextMenu CreateMenu(FrameworkElement target, PlacementMode placement, object? dataContext = null) =>
+        new()
+        {
+            Style = (Style)FindResource("ContextMenuStyle"),
+            PlacementTarget = target,
+            Placement = placement,
+            DataContext = dataContext
+        };
 
     private void MoveSelection(int delta)
     {
@@ -1818,9 +1789,10 @@ public partial class MainWindow : Window
             return;
         }
 
+        var modifiers = Keyboard.Modifiers;
         switch (e.Key)
         {
-            case Key.Enter:
+            case Key.Enter when modifiers == ModifierKeys.None:
                 if (EntryList.SelectedItem is ClipboardEntry selected)
                 {
                     ActivateEntry(selected);
@@ -1829,37 +1801,38 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
 
-            case Key.Up:
+            case Key.Up when (modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0:
                 MoveSelection(-1);
                 e.Handled = true;
                 return;
 
-            case Key.Down:
+            case Key.Down when (modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0:
                 MoveSelection(1);
                 e.Handled = true;
                 return;
 
-            case Key.Z when control:
+            case Key.Z when modifiers == ModifierKeys.Control:
                 UndoDelete();
                 e.Handled = true;
                 return;
 
-            case Key.A when control:
+            case Key.A when modifiers == ModifierKeys.Control:
                 SelectAllEntries();
                 e.Handled = true;
                 return;
 
-            case Key.Delete:
+            case Key.Delete when (modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0:
                 DeleteSelectedEntries();
                 e.Handled = true;
                 return;
 
-            case >= Key.D1 and <= Key.D9:
+            // 数字键直接粘贴只在不带任何修饰键时生效：Ctrl+1 / Alt+1 / Shift+1 不应触发粘贴。
+            case >= Key.D1 and <= Key.D9 when modifiers == ModifierKeys.None:
                 CopyByIndex(e.Key - Key.D1);
                 e.Handled = true;
                 return;
 
-            case >= Key.NumPad1 and <= Key.NumPad9:
+            case >= Key.NumPad1 and <= Key.NumPad9 when modifiers == ModifierKeys.None:
                 CopyByIndex(e.Key - Key.NumPad1);
                 e.Handled = true;
                 return;

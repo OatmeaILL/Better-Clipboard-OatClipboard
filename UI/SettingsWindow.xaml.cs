@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using Microsoft.Win32;
 using OatClipboard.Core;
 
@@ -21,6 +20,9 @@ public partial class SettingsWindow : Window
 
     /// <summary>弹出系统确认框期间窗口会失活，这时不要顺手把设置窗口关掉。</summary>
     private bool _suppressAutoHide;
+
+    /// <summary>切换 Win+V 接管期间（含重启资源管理器的等待）忽略重复切换。</summary>
+    private bool _winVToggling;
 
     /// <summary>已经在关闭流程中，避免再次 Close 抛"窗口关闭期间无法..."。</summary>
     private bool _closing;
@@ -44,7 +46,7 @@ public partial class SettingsWindow : Window
         AutoCollapseSwitch.IsChecked = app.Settings.AutoCollapseDays;
         LowPerfSwitch.IsChecked = app.Settings.LowPerformanceMode;
         StartupSwitch.IsChecked = app.IsStartupEnabled;
-        WinVSwitch.IsChecked = app.Settings.OverrideWinV;
+        WinVSwitch.IsChecked = app.IsWinVTaken;
         RetentionBox.Text = app.Settings.RetentionDays.ToString();
         RetentionOldestSwitch.IsChecked = app.Settings.RetentionOldestDayOnly;
         TrashRetentionBox.Text = app.Settings.TrashRetentionDays.ToString();
@@ -78,39 +80,8 @@ public partial class SettingsWindow : Window
     {
         _shownAt = DateTime.UtcNow;
 
-        if (PerformanceMode.Enabled || !AnimationHelper.AnimationsEnabled)
-        {
-            RootShift.X = 0;
-            Opacity = 1;
-            return;
-        }
-
-        // 淡入必须走窗口整体不透明度：底色和系统阴影是画在窗口上的，
-        // 只让内容淡入会先弹出一个空窗口、再装进内容，看着很割裂。
-        RootShift.X = SlideInOffset;
-        Opacity = 0;
-
-        var slide = new DoubleAnimation(SlideInOffset, 0, TimeSpan.FromMilliseconds(260))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        slide.Smooth();
-        slide.Completed += (_, _) =>
-        {
-            RootShift.BeginAnimation(TranslateTransform.XProperty, null);
-            RootShift.X = 0;
-        };
-
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
-        fade.Smooth();
-        fade.Completed += (_, _) =>
-        {
-            BeginAnimation(OpacityProperty, null);
-            Opacity = 1;
-        };
-
-        RootShift.BeginAnimation(TranslateTransform.XProperty, slide);
-        BeginAnimation(OpacityProperty, fade);
+        // 淡入走窗口整体不透明度：底色和系统阴影画在窗口上，只让内容淡入会先弹出空窗口。
+        AnimationHelper.PlaySlideIn(RootShift, this, SlideInOffset);
     }
 
     /// <summary>非置顶时，点击窗口外（窗口失活）自动退场；置顶或弹模态框时不关。</summary>
@@ -330,27 +301,41 @@ public partial class SettingsWindow : Window
         _loading = false;
     }
 
-    private void WinV_Toggled(object sender, RoutedEventArgs e)
+    private async void WinV_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading)
         {
             return;
         }
 
-        // 切换接管会弹系统确认框，期间本窗口会失活，别让交接行为把它关掉。
+        if (_winVToggling)
+        {
+            SetWinVSwitchFromState();
+            return;
+        }
+
+        _winVToggling = true;
+
+        // 切换接管会弹系统确认框并等待资源管理器重启，期间本窗口会失活，别让交接行为把它关掉。
         _suppressAutoHide = true;
         try
         {
-            _app.SetOverrideWinV(WinVSwitch.IsChecked == true);
+            await _app.SetOverrideWinV(WinVSwitch.IsChecked == true);
         }
         finally
         {
             _suppressAutoHide = false;
+            _winVToggling = false;
         }
 
         // 用户可能在中途取消确认，以实际结果为准。
+        SetWinVSwitchFromState();
+    }
+
+    private void SetWinVSwitchFromState()
+    {
         _loading = true;
-        WinVSwitch.IsChecked = _app.Settings.OverrideWinV;
+        WinVSwitch.IsChecked = _app.IsWinVTaken;
         _loading = false;
     }
 

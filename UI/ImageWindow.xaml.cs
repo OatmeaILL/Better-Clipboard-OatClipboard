@@ -2,7 +2,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using OatClipboard.Core;
@@ -30,7 +29,7 @@ public partial class ImageWindow : Window
     private readonly string _path;
     private readonly string _title;
     private readonly Func<string>? _titleProvider;
-    private readonly DateTime _shownAt = DateTime.UtcNow;
+    private DateTime _shownAt = DateTime.MaxValue;
 
     private BitmapSource? _source;
     private WriteableBitmap? _gifBitmap;
@@ -427,38 +426,8 @@ public partial class ImageWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (PerformanceMode.Enabled || !AnimationHelper.AnimationsEnabled)
-        {
-            RootShift.X = 0;
-            Root.Opacity = 1;
-            TryFit();
-            return;
-        }
-
-        RootShift.X = SlideInOffset;
-        Root.Opacity = 0;
-
-        var slide = new DoubleAnimation(SlideInOffset, 0, TimeSpan.FromMilliseconds(260))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        slide.Smooth();
-        slide.Completed += (_, _) =>
-        {
-            RootShift.BeginAnimation(TranslateTransform.XProperty, null);
-            RootShift.X = 0;
-        };
-
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
-        fade.Smooth();
-        fade.Completed += (_, _) =>
-        {
-            Root.BeginAnimation(OpacityProperty, null);
-            Root.Opacity = 1;
-        };
-
-        RootShift.BeginAnimation(TranslateTransform.XProperty, slide);
-        Root.BeginAnimation(OpacityProperty, fade);
+        _shownAt = DateTime.UtcNow;
+        AnimationHelper.PlaySlideIn(RootShift, Root, SlideInOffset);
 
         // 解码可能比窗口先完成，这里补一次适配。
         TryFit();

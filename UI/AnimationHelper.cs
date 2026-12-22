@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using OatClipboard.Core;
 
@@ -55,5 +56,46 @@ internal static class AnimationHelper
         var rate = PerformanceMode.Enabled ? Math.Min(frameRate, LowPerfFrameRate) : frameRate;
         Timeline.SetDesiredFrameRate(animation, rate);
         return animation;
+    }
+
+    /// <summary>
+    /// 子窗口统一入场：内容从右侧 <paramref name="offset"/> 处滑入 260ms 并淡入 200ms。
+    /// 低性能模式或系统关闭动画时直接落到最终状态。
+    /// <paramref name="fadeTarget"/> 传内容根节点即可；设置窗传窗口本身，
+    /// 使底色和系统阴影一起淡入，避免先弹出一个空窗口。
+    /// </summary>
+    public static void PlaySlideIn(TranslateTransform shift, UIElement fadeTarget, double offset)
+    {
+        if (PerformanceMode.Enabled || !AnimationsEnabled)
+        {
+            shift.X = 0;
+            fadeTarget.Opacity = 1;
+            return;
+        }
+
+        shift.X = offset;
+        fadeTarget.Opacity = 0;
+
+        var slide = new DoubleAnimation(offset, 0, TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        slide.Smooth();
+        slide.Completed += (_, _) =>
+        {
+            shift.BeginAnimation(TranslateTransform.XProperty, null);
+            shift.X = 0;
+        };
+
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+        fade.Smooth();
+        fade.Completed += (_, _) =>
+        {
+            fadeTarget.BeginAnimation(UIElement.OpacityProperty, null);
+            fadeTarget.Opacity = 1;
+        };
+
+        shift.BeginAnimation(TranslateTransform.XProperty, slide);
+        fadeTarget.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 }

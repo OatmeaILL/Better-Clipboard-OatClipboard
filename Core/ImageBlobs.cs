@@ -20,10 +20,16 @@ internal static class ImageBlobs
 
         try
         {
-            // 先校验 PNG 头再落盘：原来先写文件再读尺寸，读不到时会留下无主 blob。
+            // 先校验 PNG 头和结束块再落盘：截断的 PNG 落盘后既显示不了也写不回剪贴板。
             if (!TryReadPngSize(pngBytes, out width, out height))
             {
                 Log.Warn("无法从 PNG 头读取尺寸");
+                return false;
+            }
+
+            if (!HasPngEnd(pngBytes))
+            {
+                Log.Warn("PNG 数据不完整（缺少 IEND）");
                 return false;
             }
 
@@ -74,6 +80,32 @@ internal static class ImageBlobs
         image.EndInit();
         image.Freeze();
         return image;
+    }
+
+    /// <summary>
+    /// 检查 PNG 是否包含结束块 IEND。只读 PNG 字节的来源可能先挂出截断的流，
+    /// 仅凭签名和 IHDR 无法判断数据是否完整。允许文件末尾有极少量附加字节。
+    /// </summary>
+    internal static bool HasPngEnd(byte[] bytes)
+    {
+        if (bytes.Length < 20)
+        {
+            return false;
+        }
+
+        var start = Math.Max(8, bytes.Length - 32);
+        for (var index = bytes.Length - 4; index >= start; index--)
+        {
+            if (bytes[index] == (byte)'I' &&
+                bytes[index + 1] == (byte)'E' &&
+                bytes[index + 2] == (byte)'N' &&
+                bytes[index + 3] == (byte)'D')
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static bool TryReadPngSize(byte[] bytes, out int width, out int height)

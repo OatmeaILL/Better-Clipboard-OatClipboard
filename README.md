@@ -79,8 +79,8 @@ Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进�
 
 | 下载 | 体积 | 需要 .NET 10 |
 |---|---|---|
-| `OatClipboard-0.4.0-win-x64.zip` | 241 KB | 是 |
-| `OatClipboard-0.4.0-win-x64-portable.exe` | 66 MB | 否 |
+| `OatClipboard-0.5.1-win-x64.zip` | 208 KB | 是 |
+| `OatClipboard-0.5.1-win-x64-portable.exe` | 66 MB | 否 |
 
 两个包功能相同，66 MB 那个包把运行库一起打包了。
 
@@ -88,13 +88,21 @@ Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进�
 
 ### 先装运行库
 
-用 241 KB 那个包的话，电脑上要有 .NET 10 运行库：
+用 208 KB 那个包的话，电脑上要有 .NET 10 运行库：
 
 ```powershell
 winget install Microsoft.DotNet.DesktopRuntime.10
 ```
 
 也可以去 [.NET 10 下载页](https://dotnet.microsoft.com/download/dotnet/10.0) 选 Windows x64 的 Desktop Runtime。
+
+### 兼容性说明
+
+- 支持 **Windows 10（1607 / 1809 / 21H2 LTSC 或 Enterprise）** 与 **Windows 11**，需要 64 位系统。普通 Windows 10 家庭版 / 专业版 22H2 通常也可运行，但该系统版本已不在微软支持期内。
+- 当前发布包为 `win-x64`，不能用于 32 位 Windows 10；ARM64 设备请用 `win-arm64` 重新发布，32 位系统需要单独发布 `win-x86`。
+- 自包含单文件首次运行会把原生依赖解压到 `%TEMP%`；企业受控环境如果禁止从临时目录执行程序，请改用框架依赖包并安装 .NET 10 Desktop Runtime，或把 `DOTNET_BUNDLE_EXTRACT_BASE_DIR` 指向可写且允许执行的目录。
+- Windows 10 默认可能没有 WebP 图像扩展：缺失时 WebP 预览会回退到文件图标或显示解码失败提示，不影响其它图片格式。
+- 已声明 `PerMonitorV2` DPI 感知，混合缩放比例的多显示器环境下按每屏 DPI 渲染。
 
 ## 构建
 
@@ -118,7 +126,7 @@ dotnet publish -c Release -r win-x64 --self-contained `
 
 ARM 设备把 `win-x64` 换成 `win-arm64`。
 
-程序本身 450 KB，没有 NuGet 依赖。
+程序本身约 480 KB，没有 NuGet 依赖。
 
 ## 数据
 

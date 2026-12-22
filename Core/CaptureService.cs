@@ -30,6 +30,9 @@ internal sealed class CaptureService
     /// <summary>每次剪切板事件递增；重试时比对，避免过期回填覆盖后面的复制。</summary>
     private int _captureGeneration;
 
+    /// <summary>暂停状态代次：暂停时递增，作废已经在后台编码、尚未入库的图片。</summary>
+    private int _pauseGeneration;
+
     private HashSet<string> _excludedProcesses = new(StringComparer.OrdinalIgnoreCase);
 
     private bool _paused;
@@ -43,8 +46,9 @@ internal sealed class CaptureService
             _paused = value;
             if (value)
             {
-                // 递增代次让已经排队的 120/300ms 补读失效，暂停后不再回填。
+                // 递增代次让已经排队的 120/300ms 补读失效，也作废还在后台编码的图片。
                 _captureGeneration++;
+                _pauseGeneration++;
             }
         }
     }
@@ -172,6 +176,7 @@ internal sealed class CaptureService
         var pngBytes = draft.PngBytes;
         var bitmap = draft.Bitmap;
         var capturedUtc = draft.CapturedUtc;
+        var pauseGeneration = _pauseGeneration;
 
         Task.Run(() =>
         {
@@ -220,7 +225,17 @@ internal sealed class CaptureService
             }
 
             var (bytes, hash) = task.Result;
-            OnUiThread(() => StoreImage(bytes, hash, capturedUtc));
+            OnUiThread(() =>
+            {
+                // 编码期间用户点了“暂停记录”：这张已经开始的图片不再入库。
+                if (pauseGeneration != _pauseGeneration)
+                {
+                    Log.Info("暂停记录期间已开始的图片编码完成，结果已丢弃");
+                    return;
+                }
+
+                StoreImage(bytes, hash, capturedUtc);
+            });
         }, TaskScheduler.Default);
     }
 
@@ -279,10 +294,19 @@ internal sealed class CaptureService
 
                         if (ok)
                         {
-                            // 缩略图是按条目 id 同名重写的，先让界面缓存失效，
-                            // 否则卡片会继续显示旧图，直到程序重启。
-                            ThumbnailConverter.Invalidate(Path.Combine(AppPaths.ThumbsDir, id + ".png"));
-                            OnUiThread(() => item.Entry.SetPreview(id + ".png"));
+                            OnUiThread(() =>
+                            {
+                                // 生成期间文件列表可能已被裁剪：来源文件不在了就不把旧结果写回条目。
+                                if (!HasSource(item.Entry, item.Source))
+                                {
+                                    return;
+                                }
+
+                                // 缩略图是按条目 id 同名重写的，先让界面缓存失效，
+                                // 否则卡片会继续显示旧图，直到程序重启。
+                                ThumbnailConverter.Invalidate(Path.Combine(AppPaths.ThumbsDir, id + ".png"));
+                                item.Entry.SetPreview(id + ".png");
+                            });
                         }
                     }).ConfigureAwait(false);
 
@@ -325,10 +349,16 @@ internal sealed class CaptureService
                     return;
                 }
 
-                // 同名重写缩略图前先失效界面缓存，避免卡片继续显示被移除的那张图。
-                ThumbnailConverter.Invalidate(Path.Combine(AppPaths.ThumbsDir, id + ".png"));
                 OnUiThread(() =>
                 {
+                    // 解码期间文件列表可能已被裁剪：来源文件不在了就不把旧结果写回条目。
+                    if (!HasSource(entry, source))
+                    {
+                        return;
+                    }
+
+                    // 同名重写缩略图前先失效界面缓存，避免卡片继续显示被移除的那张图。
+                    ThumbnailConverter.Invalidate(Path.Combine(AppPaths.ThumbsDir, id + ".png"));
                     entry.SetPreview(id + ".png");
                     _store.RequestSave();
                 });
@@ -339,6 +369,10 @@ internal sealed class CaptureService
             }
         });
     }
+
+    private static bool HasSource(ClipboardEntry entry, string source) =>
+        entry.HasFiles && entry.Files is { } files &&
+        files.Any(path => string.Equals(path, source, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// 混合选择时第一个文件未必是图片：最多看前 20 个，取第一个能出缩略图的。

@@ -17,6 +17,17 @@ internal static class InputSender
     private const ushort VkControl = 0x11;
     private const ushort VkV = 0x56;
 
+    private const int VkShift = 0x10;
+    private const int VkMenu = 0x12;
+    private const int VkLWin = 0x5B;
+    private const int VkRWin = 0x5C;
+
+    private static bool AnyModifierHeld() =>
+        IsKeyDown(VkShift) || IsKeyDown(VkControl) || IsKeyDown(VkMenu) ||
+        IsKeyDown(VkLWin) || IsKeyDown(VkRWin);
+
+    private static bool IsKeyDown(int virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+
     public static IntPtr GetForeground()
     {
         try
@@ -119,6 +130,18 @@ internal static class InputSender
     public static bool IsForeground(IntPtr hwnd) =>
         hwnd != IntPtr.Zero && GetForegroundWindow() == hwnd;
 
+    /// <summary>窗口是否属于当前进程（主面板或本程序打开的子窗口）。</summary>
+    public static bool IsOwnProcessWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        GetWindowThreadProcessId(hwnd, out var processId);
+        return processId == Environment.ProcessId;
+    }
+
     /// <summary>发送 Ctrl+V。调用方必须先确认前台窗口正确。</summary>
     public static bool SendPaste()
     {
@@ -152,6 +175,18 @@ internal static class InputSender
             {
                 if (IsForeground(target))
                 {
+                    // 物理修饰键还按着时不要发送 Ctrl+V：会被组合成 Ctrl+Alt+V / Ctrl+Shift+V 等。
+                    while (Environment.TickCount64 < deadline && AnyModifierHeld())
+                    {
+                        Thread.Sleep(15);
+                    }
+
+                    if (AnyModifierHeld())
+                    {
+                        Log.Warn($"自动粘贴跳过，修饰键仍处于按下状态：{logTag}");
+                        return false;
+                    }
+
                     Thread.Sleep(20);
                     if (SendPaste())
                     {
@@ -266,4 +301,7 @@ internal static class InputSender
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
 }

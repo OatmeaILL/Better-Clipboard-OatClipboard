@@ -24,7 +24,7 @@ public enum EntryKind
 public sealed record FileIconRequest(string Path, bool? IsDirectory);
 
 /// <summary>
-/// 一条剪切板历史。除 <see cref="IsPinned"/> 外字段在创建后不再变化。
+/// 一条剪切板历史。除置顶状态外，删除标记、备注、预览、排序时间与文件列表也会在使用过程中更新；
 /// 文件类条目只保存路径引用，绝不复制、移动或删除用户文件本身。
 /// </summary>
 public sealed class ClipboardEntry : INotifyPropertyChanged
@@ -502,6 +502,12 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
             return;
         }
 
+        if (total != ItemCount)
+        {
+            // 后台扫描期间用户从记录里移除了文件，旧扫描结果的 total 已过期，丢弃。
+            return;
+        }
+
         if (_missingFiles == missing && _filesTotal == total && _directoryCount == directories)
         {
             return;
@@ -516,13 +522,21 @@ public sealed class ClipboardEntry : INotifyPropertyChanged
         OnPropertyChanged(nameof(IconRequest));
     }
 
-    /// <summary>语言切换后清掉缓存的展示文本，并通知界面重新读取。</summary>
-    public void InvalidateLocalizedText()
+    /// <summary>
+    /// 语言切换后清掉缓存的展示文本，并通知界面重新读取。
+    /// notify=false 时不发属性通知，供批量失效后只对真正显示的条目发一次通知。
+    /// </summary>
+    public void InvalidateLocalizedText(bool notify = true)
     {
         _titleResolved = false;
         _subtitleResolved = false;
         _tooltipResolved = false;
         _filesTooltipResolved = false;
+        if (!notify)
+        {
+            return;
+        }
+
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(KindText));

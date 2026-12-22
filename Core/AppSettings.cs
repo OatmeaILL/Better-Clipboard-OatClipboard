@@ -16,7 +16,8 @@ public sealed class AppSettings
 
     /// <summary>
     /// 运行期间接管系统剪贴板快捷键 Win+V。
-    /// 系统这个组合不经过 RegisterHotKey，只能靠低级键盘钩子拦截。
+    /// 先尝试直接 RegisterHotKey；被资源管理器占用时经 Explorer 的 DisabledHotkeys
+    /// 释放（需重启资源管理器）后再注册，失败会回滚。
     /// </summary>
     public bool OverrideWinV { get; set; } = true;
 
@@ -41,7 +42,7 @@ public sealed class AppSettings
     public bool LowPerformanceMode { get; set; }
 
     /// <summary>
-    /// 用户点过的日期展开状态（键是 yyyy-MM-dd）。只存最近 60 天，
+    /// 用户点过的日期展开状态（键是 yyyy-MM-dd）。界面只记录最近 60 天，配置最多保留 90 条；
     /// 重启后仍保持"哪几天是展开的"，而不是每次只留今天。
     /// </summary>
     public Dictionary<string, bool> DayStates { get; set; } = new();

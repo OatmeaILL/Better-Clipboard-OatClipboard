@@ -25,6 +25,14 @@ public sealed class HistoryStore
     /// <summary>回收站最多保留的条数，超出后彻底删除最旧的。</summary>
     private const int TrashLimit = 200;
 
+    /// <summary>导入包解压后的索引 JSON 上限，防止高压缩比 zip 解出上百 MB 导致内存耗尽。</summary>
+    private const long MaxImportIndexBytes = 256L * 1024 * 1024;
+
+    /// <summary>一次导入累计写出的缓存字节上限，防止压缩包炸弹把磁盘写满。</summary>
+    private const long MaxImportExtractBytes = 1024L * 1024 * 1024;
+
+    private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+
     /// <summary>常规合并写盘延迟与失败后的重试间隔（失败退避，避免磁盘异常时高频重试）。</summary>
     private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan SaveRetryDelay = TimeSpan.FromSeconds(5);
@@ -185,14 +193,21 @@ public sealed class HistoryStore
 
             if (skipped > 0)
             {
-                Log.Warn($"载入时跳过 {skipped} 条无效历史（缓存文件缺失或数据不完整）");
+                Log.Warn($"载入时跳过 {skipped} 条无效历史（缓存文件缺失或数据不完整），本次不清理无主缓存");
             }
 
             ReclassifyImageFiles();
             StripRedundantRtf();
             SortAll();
             Log.Info($"已加载 {_entries.Count} 条历史");
-            CleanupOrphans();
+
+            // 有被跳过的条目时不清理无主缓存：那些条目引用的原图/缩略图可能只是因为
+            // 移动盘未就绪等原因暂时探测不到，不能被当成无人引用直接删掉。
+            // 下次载入未跳过任何条目时再正常清理。
+            if (skipped == 0)
+            {
+                CleanupOrphans();
+            }
 
             // 旧版明文索引迁移成压缩格式：下一次保存会自动写成 index.json.gz。
             if (migratePlainIndex)
@@ -898,35 +913,61 @@ public sealed class HistoryStore
         var active = ActiveCount;
         var deleted = DeletedCount;
         var blobBytes = TotalBlobBytes();
+        var changed = false;
 
-        // 1. 回收站超限：彻底删除最旧的，缓存一并释放。
+        // 1. 活跃条目超限：最旧的未置顶条目移入回收站，置顶条目永不淘汰。
+        // 必须先做这一步再做回收站超限清理，否则刚移入回收站的条目会绕过 200 条上限。
+        var unpinnedByTime = _entries
+            .Where(entry => !entry.IsDeleted && !entry.IsPinned)
+            .OrderBy(entry => entry.CreatedUtc)
+            .ToList();
+        var movedToTrash = 0;
+        var now = DateTime.UtcNow;
+        for (var index = 0; index < unpinnedByTime.Count && active > Settings.MaxEntries; index++)
+        {
+            var victim = unpinnedByTime[index];
+            victim.DeletedUtc = now;
+            victim.IsDeleted = true;
+            active--;
+            deleted++;
+            movedToTrash++;
+            changed = true;
+        }
+
+        if (movedToTrash > 0)
+        {
+            // 合并日志与状态通知：原来每条淘汰都同步写一行日志（磁盘 IO 次数随淘汰量线性增长）。
+            Log.Info($"超出容量上限，已移入回收站 {movedToTrash} 条");
+            EntryStateChanged?.Invoke();
+        }
+
+        // 2. 回收站超限：彻底删除最旧的（含刚移入的），缓存一并释放。
         var deletedByTime = _entries
             .Where(entry => entry.IsDeleted)
             .OrderBy(entry => entry.DeletedUtc)
             .ToList();
+        var purgedFromTrash = 0;
         for (var index = 0; index < deletedByTime.Count && deleted > TrashLimit; index++)
         {
             var victim = deletedByTime[index];
-            Purge(victim);
+            if (!RemoveEntry(victim))
+            {
+                continue;
+            }
+
+            DeleteEntryBlobs(victim);
             deleted--;
+            purgedFromTrash++;
+            changed = true;
             if (victim.Kind == EntryKind.Image && victim.Blob is not null)
             {
                 blobBytes -= victim.Bytes;
             }
         }
 
-        // 2. 活跃条目超限：最旧的未置顶条目移入回收站，置顶条目永不淘汰。
-        var unpinnedByTime = _entries
-            .Where(entry => !entry.IsDeleted && !entry.IsPinned)
-            .OrderBy(entry => entry.CreatedUtc)
-            .ToList();
-        for (var index = 0; index < unpinnedByTime.Count && active > Settings.MaxEntries; index++)
+        if (purgedFromTrash > 0)
         {
-            var victim = unpinnedByTime[index];
-            MarkDeleted(victim);
-            active--;
-            deleted++;
-            Log.Info($"超出容量上限，已移入回收站：{victim.LogTag}");
+            Log.Info($"回收站超过上限，已彻底删除 {purgedFromTrash} 条");
         }
 
         // 3. 缓存超限：先清回收站的图片，再清最旧的未置顶（活跃）图片。
@@ -941,6 +982,7 @@ public sealed class HistoryStore
             .ToList();
         var deletedCursor = 0;
         var activeCursor = 0;
+        var removedImages = 0;
         while (blobBytes > Settings.MaxBlobBytes)
         {
             ClipboardEntry? victim;
@@ -960,7 +1002,14 @@ public sealed class HistoryStore
                 break;
             }
 
-            Purge(victim);
+            if (!RemoveEntry(victim))
+            {
+                break;
+            }
+
+            DeleteEntryBlobs(victim);
+            removedImages++;
+            changed = true;
             if (fromDeleted)
             {
                 deleted--;
@@ -971,7 +1020,16 @@ public sealed class HistoryStore
             }
 
             blobBytes -= victim.Bytes;
-            Log.Info($"图片缓存超出上限，已彻底删除：{victim.LogTag}");
+        }
+
+        if (removedImages > 0)
+        {
+            Log.Info($"图片缓存超出上限，已彻底删除 {removedImages} 条");
+        }
+
+        if (changed)
+        {
+            MarkDirty();
         }
     }
 
@@ -1245,7 +1303,10 @@ public sealed class HistoryStore
                     created = true;
                     using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
                     {
-                        AddFileToArchive(archive, AppPaths.CompressedIndexPath, "index.json.gz");
+                        // 索引用调用方传入的快照序列化，而不是读磁盘上的索引文件：
+                        // 磁盘索引可能在 FlushSync 之后又被定时写盘更新，那样 zip 里的索引
+                        // 会引用没被打进包的新图片，导入时这些条目会因缓存缺失被跳过。
+                        AddIndexToArchive(archive, entries);
 
                         foreach (var name in blobs)
                         {
@@ -1301,6 +1362,16 @@ public sealed class HistoryStore
         input.CopyTo(output);
     }
 
+    private static void AddIndexToArchive(ZipArchive archive, IReadOnlyList<ClipboardEntry> entries)
+    {
+        var array = entries as ClipboardEntry[] ?? entries.ToArray();
+        var entry = archive.CreateEntry("index.json.gz", CompressionLevel.Fastest);
+        using var output = entry.Open();
+        using var gzip = new GZipStream(output, CompressionLevel.Fastest);
+        using var writer = new Utf8JsonWriter(gzip);
+        JsonSerializer.Serialize(writer, array, JsonOptions.Value);
+    }
+
     /// <summary>
     /// 解析导入包并把缓存文件解到本程序缓存目录（只接受合规的 32 位十六进制文件名，不覆盖已有文件）。
     /// 可在后台线程调用；返回的条目列表要交给 <see cref="MergeImported"/> 在 UI 线程合并。
@@ -1325,8 +1396,25 @@ public sealed class HistoryStore
             List<ClipboardEntry>? list;
             using (var stream = indexEntry.Open())
             using (var gzip = new GZipStream(stream, CompressionMode.Decompress))
+            using (var buffer = new MemoryStream())
             {
-                list = JsonSerializer.Deserialize<List<ClipboardEntry>>(gzip, JsonOptions.Value);
+                var chunk = new byte[81920];
+                long total = 0;
+                int read;
+                while ((read = gzip.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    total += read;
+                    if (total > MaxImportIndexBytes)
+                    {
+                        Log.Warn("导入包索引解压后超过上限，已拒绝");
+                        return null;
+                    }
+
+                    buffer.Write(chunk, 0, read);
+                }
+
+                buffer.Position = 0;
+                list = JsonSerializer.Deserialize<List<ClipboardEntry>>(buffer, JsonOptions.Value);
             }
 
             if (list is null)
@@ -1335,17 +1423,24 @@ public sealed class HistoryStore
             }
 
             AppPaths.EnsureDirectories();
+            long extractedBytes = 0;
             foreach (var entry in list)
             {
+                // 先做不进磁盘的预筛：无效条目不解包它的缓存，避免往缓存目录留下孤儿文件。
+                if (!IsImportCandidate(entry))
+                {
+                    continue;
+                }
+
                 if (entry.Blob is not null)
                 {
-                    ExtractOwned(entriesByName, "blobs/" + entry.Blob, AppPaths.BlobsDir, entry.Blob);
-                    ExtractOwned(entriesByName, "thumbs/" + entry.Blob, AppPaths.ThumbsDir, entry.Blob);
+                    ExtractOwned(entriesByName, "blobs/" + entry.Blob, AppPaths.BlobsDir, entry.Blob, ref extractedBytes);
+                    ExtractOwned(entriesByName, "thumbs/" + entry.Blob, AppPaths.ThumbsDir, entry.Blob, ref extractedBytes);
                 }
 
                 if (entry.Preview is not null)
                 {
-                    ExtractOwned(entriesByName, "thumbs/" + entry.Preview, AppPaths.ThumbsDir, entry.Preview);
+                    ExtractOwned(entriesByName, "thumbs/" + entry.Preview, AppPaths.ThumbsDir, entry.Preview, ref extractedBytes);
                 }
             }
 
@@ -1358,16 +1453,39 @@ public sealed class HistoryStore
         }
     }
 
+    /// <summary>导入预筛：只检查条目本身字段是否完整，不要求缓存文件已存在（解包前）。</summary>
+    private static bool IsImportCandidate(ClipboardEntry? entry)
+    {
+        if (entry is null || string.IsNullOrEmpty(entry.Id) || !IdPattern.IsMatch(entry.Id))
+        {
+            return false;
+        }
+
+        switch (entry.Kind)
+        {
+            case EntryKind.Image:
+                return SafeFile.TryResolveOwned(AppPaths.BlobsDir, entry.Blob, out _);
+            case EntryKind.Images:
+            case EntryKind.Files:
+                return entry.Files is { Count: > 0 } &&
+                       entry.Files.All(path => !string.IsNullOrWhiteSpace(path));
+            default:
+                return !string.IsNullOrEmpty(entry.Text);
+        }
+    }
+
     private static void ExtractOwned(
         Dictionary<string, ZipArchiveEntry> entries,
         string entryName,
         string targetDirectory,
-        string ownedName)
+        string ownedName,
+        ref long extractedBytes)
     {
         if (!entries.TryGetValue(entryName, out var entry) ||
             !SafeFile.TryResolveOwned(targetDirectory, ownedName, out var target) ||
             File.Exists(target) ||
-            entry.Length > 256L * 1024 * 1024)
+            entry.Length > 256L * 1024 * 1024 ||
+            extractedBytes >= MaxImportExtractBytes)
         {
             return;
         }
@@ -1375,8 +1493,43 @@ public sealed class HistoryStore
         try
         {
             using var input = entry.Open();
+            var header = new byte[PngSignature.Length];
+            var headerRead = 0;
+            while (headerRead < header.Length)
+            {
+                var count = input.Read(header, headerRead, header.Length - headerRead);
+                if (count <= 0)
+                {
+                    break;
+                }
+
+                headerRead += count;
+            }
+
+            // 缓存目录只应出现本程序生成的 PNG，不信任导入包里的任意内容。
+            if (headerRead < header.Length || !header.AsSpan().SequenceEqual(PngSignature))
+            {
+                Log.Warn("导入包缓存文件不是合法 PNG，已跳过");
+                return;
+            }
+
             using var output = File.Create(target);
-            input.CopyTo(output);
+            output.Write(header, 0, headerRead);
+            var written = (long)headerRead;
+            var chunk = new byte[81920];
+            int read;
+            while ((read = input.Read(chunk, 0, chunk.Length)) > 0)
+            {
+                written += read;
+                if (extractedBytes + written > MaxImportExtractBytes)
+                {
+                    throw new InvalidOperationException("导入包解压总量超过上限");
+                }
+
+                output.Write(chunk, 0, read);
+            }
+
+            extractedBytes += written;
         }
         catch (Exception ex)
         {

@@ -80,8 +80,11 @@ internal static class ExplorerHotkeys
         }
     }
 
-    /// <summary>重启资源管理器让注册表设置生效。会关闭已打开的文件夹窗口，调用前必须征得用户同意。</summary>
-    public static void RestartExplorer()
+    /// <summary>
+    /// 重启资源管理器让注册表设置生效。会关闭已打开的文件夹窗口，调用前必须征得用户同意。
+    /// 异步执行，等待期间不冻结设置窗口。
+    /// </summary>
+    public static async Task RestartExplorerAsync()
     {
         try
         {
@@ -90,12 +93,24 @@ internal static class ExplorerHotkeys
                 CreateNoWindow = true,
                 UseShellExecute = false
             });
-            kill?.WaitForExit(3000);
 
-            Thread.Sleep(600);
+            if (kill is not null)
+            {
+                using var timeout = new CancellationTokenSource(3000);
+                try
+                {
+                    await kill.WaitForExitAsync(timeout.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 超时后继续启动 explorer，下面的补启逻辑会兜底。
+                }
+            }
+
+            await Task.Delay(600);
 
             Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
-            Thread.Sleep(1500);
+            await Task.Delay(1500);
 
             // 保险：万一没起来，再补一次，避免用户桌面空白。
             if (Process.GetProcessesByName("explorer").Length == 0)
