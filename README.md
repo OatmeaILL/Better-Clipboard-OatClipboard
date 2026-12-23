@@ -2,7 +2,9 @@
 
 **中文** | [English](README.en.md)
 
-Windows 剪贴板管理器，替代系统自带的 Win+V。C# / WPF，.NET 10。
+**Win+V 的本地替代品：复制过的文字、截图和文件，在本机留一份可查、可搜、可恢复的备份。**
+
+[下载最新版](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/latest) · [全部版本](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases) · [问题反馈](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/issues)
 
 <p align="center">
   <img src="design/demo/main-zh.png" width="372" alt="主面板">
@@ -10,7 +12,13 @@ Windows 剪贴板管理器，替代系统自带的 Win+V。C# / WPF，.NET 10。
 
 ## 为什么做这个
 
-Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进本地的 gzip 索引和 PNG 缓存。
+Win+V 有时会丢内容，重启后历史也没了。OatClipboard 把每次复制写进本机的 gzip 索引和 PNG 缓存，方便找回。
+
+- **纯本地**：代码中没有网络请求；历史只写入程序目录旁的 `data\`，不上传、无遥测。
+- **日志不记正文**：运行日志只记录条目类型等标记，不写剪贴板正文和你的文件路径。
+- **不动原文件**：文件和文件夹只保存路径，不复制、移动或删除原文件；程序只清理自己生成的图片缓存。
+
+适合想要**纯本地、中文界面、截图和历史可靠保存**的人；需要跨平台、云同步或 macOS / Linux 支持的话，这个工具不合适。
 
 ## 功能
 
@@ -79,12 +87,14 @@ Win+V 有时会莫名其妙地丢内容。OatClipboard 把每次复制都写进�
 
 | 下载 | 体积 | 需要 .NET 10 |
 |---|---|---|
-| `OatClipboard-0.5.1-win-x64.zip` | 208 KB | 是 |
-| `OatClipboard-0.5.1-win-x64-portable.exe` | 66 MB | 否 |
+| [OatClipboard-0.5.1-win-x64.zip](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.1/OatClipboard-0.5.1-win-x64.zip) | 208 KB | 是 |
+| [OatClipboard-0.5.1-win-x64-portable.exe](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.1/OatClipboard-0.5.1-win-x64-portable.exe) | 66 MB | 否 |
 
-两个包功能相同，66 MB 那个包把运行库一起打包了。
+两个包功能相同，66 MB 那个包把运行库一起打包了。以后新版本从[最新版本页面](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/latest)下载。
 
 解压到有写权限的目录。历史存在 exe 旁边的 `data\`，放 `C:\Program Files` 会在启动时提示。
+
+发布包未做代码签名，Windows SmartScreen 可能提示“未知发布者”。请只从本项目的 GitHub Releases 下载；介意的话也可以按下面「构建」一节从源码自行编译。
 
 ### 先装运行库
 

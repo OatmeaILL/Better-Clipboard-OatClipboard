@@ -2,7 +2,9 @@
 
 [中文](README.md) | **English**
 
-A clipboard manager for Windows that replaces the built-in Win+V. C# / WPF on .NET 10.
+**A local replacement for Win+V: keep a searchable, restorable copy of the text, screenshots and files you copy on your PC.**
+
+[Download the latest release](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/latest) · [All releases](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases) · [Report an issue](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/issues)
 
 <p align="center">
   <img src="design/demo/main-en.png" width="372" alt="Main panel">
@@ -10,7 +12,13 @@ A clipboard manager for Windows that replaces the built-in Win+V. C# / WPF on .N
 
 ## Why
 
-Win+V sometimes drops entries for no obvious reason. OatClipboard writes every copy into a local gzip index and PNG cache.
+Win+V sometimes drops entries, and its history does not survive a restart. OatClipboard writes each copy into a local gzip index and PNG cache so you can find it again.
+
+- **Local only**: the code makes no network requests. History stays in `data\` next to the exe; nothing is uploaded and there is no telemetry.
+- **No clipboard contents in logs**: logs record entry-kind tags, not clipboard text or your file paths.
+- **Original files are left alone**: file and folder entries only store paths. Nothing is copied, moved or deleted, and cleanup only removes cache files the app itself created.
+
+Best fit if you want **local storage, a Chinese/English UI and reliable screenshot history**. Not a fit if you need cross-platform sync or macOS / Linux support.
 
 ## Features
 
@@ -79,12 +87,14 @@ Language, theme, shortcut, run at login, Win+V takeover, and cleanup are grouped
 
 | Download | Size | Needs .NET 10 |
 |---|---|---|
-| `OatClipboard-0.5.1-win-x64.zip` | 208 KB | Yes |
-| `OatClipboard-0.5.1-win-x64-portable.exe` | 66 MB | No |
+| [OatClipboard-0.5.1-win-x64.zip](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.1/OatClipboard-0.5.1-win-x64.zip) | 208 KB | Yes |
+| [OatClipboard-0.5.1-win-x64-portable.exe](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.1/OatClipboard-0.5.1-win-x64-portable.exe) | 66 MB | No |
 
-Both packages do the same thing; the 66 MB one bundles the runtime.
+Both packages do the same thing; the 66 MB one bundles the runtime. For future versions, use the [latest release page](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/latest).
 
 Extract anywhere writable. History lives in `data\` beside the exe, so `C:\Program Files` will fail and the app says so on startup.
+
+The executables are not code-signed, so Windows SmartScreen may show an "unknown publisher" prompt. Download only from this project's GitHub Releases, or build from source as described below.
 
 ### Installing the runtime
 
