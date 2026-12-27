@@ -58,6 +58,11 @@ internal static class ClipboardCapture
     private const string ExcludeFormat = "ExcludeClipboardContentFromMonitorProcessing";
     private const string PngFormat = "PNG";
 
+    /// <summary>Win32 剪贴板位图格式：CF_BITMAP / CF_DIB / CF_DIBV5。</summary>
+    private const uint CfBitmap = 2;
+    private const uint CfDib = 8;
+    private const uint CfDibV5 = 17;
+
     private const int MaxTextChars = 4_000_000;
 
     /// <summary>
@@ -168,7 +173,12 @@ internal static class ClipboardCapture
 
             var text = ReadString(data, DataFormats.UnicodeText);
             var hasRich = data.GetDataPresent(DataFormats.Rtf, true) || data.GetDataPresent(DataFormats.Html, true);
-            var hasImage = data.GetDataPresent(DataFormats.Bitmap, true) || data.GetDataPresent(PngFormat, true);
+            // WPF 的 GetDataPresent(Bitmap, true) 对只提供 DIB/DIBV5 的剪贴板（截图软件常见）
+            // 会偶发返回 false，而 GetFormats 仍列出 Bitmap / DeviceIndependentBitmap / Format17。
+            // 这里按格式名兜底判定，避免把明明是图片的剪贴板当成“内容为空”直接跳过。
+            var hasImage = data.GetDataPresent(DataFormats.Bitmap, true)
+                || data.GetDataPresent(PngFormat, true)
+                || HasImageFormatName(data);
 
             // 同时存在图片和富文本时优先富文本（表格、文档片段），否则图片优先。
             if (hasImage && (string.IsNullOrWhiteSpace(text) || !hasRich) && TryReadImage(data, draft))
@@ -531,6 +541,14 @@ internal static class ClipboardCapture
 
         if (source is null)
         {
+            // WPF 这条路径对只含 DIB/DIBV5 的剪贴板并不可靠：有的来源 GetData(Bitmap) 与
+            // Clipboard.GetImage() 都拿不到像素（日志里 "只有图片数据但读取失败"）。
+            // 直接用 Win32 读 DIB 头 + GDI 句柄兜底，截图软件只给 DIB 时也能收进来。
+            source = ReadDibFromClipboard();
+        }
+
+        if (source is null)
+        {
             // 两次都失败才留一行日志；逐次记录会让一次失败刷出好几行。
             if (lastError is not null)
             {
@@ -775,17 +793,242 @@ internal static class ClipboardCapture
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool CloseClipboard();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetClipboardData(uint uFormat);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GlobalLock(IntPtr hMem);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GlobalUnlock(IntPtr hMem);
+
+    [DllImport("kernel32.dll")]
+    private static extern UIntPtr GlobalSize(IntPtr hMem);
+
     /// <summary>枚举格式只用于日志，本身失败不应影响主流程。</summary>
     private static string SafeFormats(IDataObject data)
     {
+        var formats = TryGetFormatNames(data);
+        if (formats is null)
+        {
+            return "无法枚举";
+        }
+
+        return formats.Length == 0 ? "无" : string.Join(", ", formats);
+    }
+
+    private static string[]? TryGetFormatNames(IDataObject data)
+    {
         try
         {
-            var formats = data.GetFormats(false);
-            return formats.Length == 0 ? "无" : string.Join(", ", formats);
+            return data.GetFormats(false);
         }
         catch
         {
-            return "无法枚举";
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 格式名里是否有位图类格式。截图软件常只给 Bitmap / DeviceIndependentBitmap / Format17
+    /// （CF_DIBV5 的默认名），WPF 的 GetDataPresent(Bitmap, true) 对它们并不总返回 true。
+    /// </summary>
+    private static bool HasImageFormatName(IDataObject data)
+    {
+        var formats = TryGetFormatNames(data);
+        if (formats is null)
+        {
+            return false;
+        }
+
+        foreach (var format in formats)
+        {
+            if (format.Equals(DataFormats.Bitmap, StringComparison.OrdinalIgnoreCase) ||
+                format.Equals(DataFormats.Dib, StringComparison.OrdinalIgnoreCase) ||
+                format.Equals("Format17", StringComparison.OrdinalIgnoreCase) ||
+                format.Equals(PngFormat, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Win32 兜底读取：按 CF_DIBV5 / CF_DIB / CF_BITMAP 顺序直接取剪贴板位图。
+    /// 供 WPF 的 GetData(Bitmap) 与 Clipboard.GetImage() 都返回 null 时使用。
+    /// 必须在 STA 线程调用。
+    /// </summary>
+    private static BitmapSource? ReadDibFromClipboard()
+    {
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            if (OpenClipboard(IntPtr.Zero))
+            {
+                try
+                {
+                    foreach (var format in new[] { CfDibV5, CfDib })
+                    {
+                        var handle = GetClipboardData(format);
+                        if (handle == IntPtr.Zero)
+                        {
+                            continue;
+                        }
+
+                        var dib = ReadGlobalBytes(handle, MaxImageBytes + 1024 * 1024);
+                        if (dib is null || dib.Length < 40)
+                        {
+                            continue;
+                        }
+
+                        var decoded = DecodeDib(dib);
+                        if (decoded is not null)
+                        {
+                            return decoded;
+                        }
+                    }
+
+                    var hBitmap = GetClipboardData(CfBitmap);
+                    if (hBitmap != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            var source = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
+                                hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                            source.Freeze();
+                            return source;
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Warn("从 CF_BITMAP 读取位图失败：" + ex.Message);
+                        }
+                    }
+                }
+                finally
+                {
+                    CloseClipboard();
+                }
+            }
+
+            if (attempt < 3)
+            {
+                Thread.Sleep(10);
+            }
+        }
+
+        return null;
+    }
+
+    private static byte[]? ReadGlobalBytes(IntPtr handle, long maxBytes)
+    {
+        var size = (long)GlobalSize(handle).ToUInt64();
+        if (size <= 0 || size > maxBytes || size > int.MaxValue)
+        {
+            return null;
+        }
+
+        var pointer = GlobalLock(handle);
+        if (pointer == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            var buffer = new byte[size];
+            Marshal.Copy(pointer, buffer, 0, buffer.Length);
+            return buffer;
+        }
+        finally
+        {
+            GlobalUnlock(handle);
+        }
+    }
+
+    /// <summary>
+    /// 把剪贴板里的 CF_DIB / CF_DIBV5 原始字节（不含 14 字节 BMP 文件头）包装成 BMP 交给 WIC 解码。
+    /// 比手写像素格式转换稳：24/32 位、自底向上/自顶向下、BITFIELDS 掩码都由解码器处理。
+    /// </summary>
+    private static BitmapSource? DecodeDib(byte[] dib)
+    {
+        if (dib.Length < 40)
+        {
+            return null;
+        }
+
+        var headerSize = BitConverter.ToInt32(dib, 0);
+        if (headerSize < 40 || headerSize > dib.Length)
+        {
+            return null;
+        }
+
+        var width = BitConverter.ToInt32(dib, 4);
+        var heightRaw = BitConverter.ToInt32(dib, 8);
+        if (width <= 0 || heightRaw == 0)
+        {
+            return null;
+        }
+
+        var height = Math.Abs((long)heightRaw);
+        if ((long)width * height > MaxImagePixels)
+        {
+            Log.Warn($"剪贴板 DIB 分辨率过大（{width}×{height}），已跳过");
+            return null;
+        }
+
+        var bitCount = BitConverter.ToUInt16(dib, 14);
+        var compression = BitConverter.ToInt32(dib, 16);
+        var clrUsed = (uint)BitConverter.ToInt32(dib, 32);
+
+        // 40 字节的 BITMAPINFOHEADER 带 BI_BITFIELDS / BI_ALPHABITFIELDS 时，掩码紧跟在头后面。
+        var extraMaskBytes = 0;
+        if (headerSize == 40 && compression == 6)
+        {
+            extraMaskBytes = 16;
+        }
+        else if (headerSize == 40 && compression == 3)
+        {
+            extraMaskBytes = 12;
+        }
+
+        var paletteBytes = 0;
+        if (bitCount <= 8)
+        {
+            var colors = clrUsed != 0 ? clrUsed : (1u << bitCount);
+            paletteBytes = (int)Math.Min(colors, 256u) * 4;
+        }
+
+        var pixelOffset = 14 + headerSize + extraMaskBytes + paletteBytes;
+        if (pixelOffset >= 14 + dib.Length)
+        {
+            return null;
+        }
+
+        try
+        {
+            var bmp = new byte[14 + dib.Length];
+            bmp[0] = (byte)'B';
+            bmp[1] = (byte)'M';
+            BitConverter.TryWriteBytes(bmp.AsSpan(2, 4), bmp.Length);
+            BitConverter.TryWriteBytes(bmp.AsSpan(10, 4), pixelOffset);
+            Buffer.BlockCopy(dib, 0, bmp, 14, dib.Length);
+
+            using var stream = new MemoryStream(bmp, false);
+            var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            frame.Freeze();
+            return frame.PixelWidth > 0 && frame.PixelHeight > 0 ? frame : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("解码剪贴板 DIB 失败：" + ex.Message);
+            return null;
         }
     }
 
