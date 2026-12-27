@@ -87,8 +87,8 @@ Win+V 有时会丢内容，重启后历史也没了。OatClipboard 把每次复�
 
 | 下载 | 体积 | 需要 .NET 10 |
 |---|---|---|
-| [OatClipboard-0.5.1-win-x64.zip](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.1/OatClipboard-0.5.1-win-x64.zip) | 208 KB | 是 |
-| [OatClipboard-0.5.1-win-x64-portable.exe](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.1/OatClipboard-0.5.1-win-x64-portable.exe) | 66 MB | 否 |
+| [OatClipboard-0.5.2-win-x64.zip](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.2/OatClipboard-0.5.2-win-x64.zip) | 204 KB | 是 |
+| [OatClipboard-0.5.2-win-x64-portable.exe](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.2/OatClipboard-0.5.2-win-x64-portable.exe) | 66 MB | 否 |
 
 两个包功能相同，66 MB 那个包把运行库一起打包了。以后新版本从[最新版本页面](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/latest)下载。
 

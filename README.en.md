@@ -87,8 +87,8 @@ Language, theme, shortcut, run at login, Win+V takeover, and cleanup are grouped
 
 | Download | Size | Needs .NET 10 |
 |---|---|---|
-| [OatClipboard-0.5.1-win-x64.zip](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.1/OatClipboard-0.5.1-win-x64.zip) | 208 KB | Yes |
-| [OatClipboard-0.5.1-win-x64-portable.exe](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.1/OatClipboard-0.5.1-win-x64-portable.exe) | 66 MB | No |
+| [OatClipboard-0.5.2-win-x64.zip](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.2/OatClipboard-0.5.2-win-x64.zip) | 204 KB | Yes |
+| [OatClipboard-0.5.2-win-x64-portable.exe](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/download/v0.5.2/OatClipboard-0.5.2-win-x64-portable.exe) | 66 MB | No |
 
 Both packages do the same thing; the 66 MB one bundles the runtime. For future versions, use the [latest release page](https://github.com/OatmeaILL/Better-Clipboard-OatClipboard/releases/latest).
 

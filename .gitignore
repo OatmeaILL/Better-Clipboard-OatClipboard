@@ -36,3 +36,10 @@ desktop.ini
 
 # Release 产物：放 artifacts/，由 GitHub Release 托管，不进仓库
 artifacts/
+
+# 设计稿 / 示意图（README 引用的已入库配图除外）
+design/**/*.html
+design/**/*-light.png
+design/settings-storage-v2.*
+design/textwindow-hscroll.*
+design/gen-demo.py
